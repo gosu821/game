@@ -61,7 +61,7 @@ async function main() {
 
   const me = () => sim.me;
   const look = () => ({ name: ui.name, vehicle: ui.vehicle, paint: ui.paint });
-  const join = () => { sound.unlock(); net.sock.emit('join', { ...look(), key: tabKey }, (id) => { if (id < 0) { ui.toast('This room is full. Try again in a moment.'); return; } sim.setMe(id); wanted = true; garage = false; rig.cut(); refresh(); }); };
+  const join = () => { sound.unlock(); if (net.peer && !net.sock.connected) { wanted = true; ui.toast('Looking for the room…', 60000); return; } net.sock.emit('join', { ...look(), key: tabKey }, (id) => { if (id < 0) { ui.toast('This room is full. Try again in a moment.'); return; } sim.setMe(id); wanted = true; garage = false; rig.cut(); refresh(); }); };
   const ui = new UI({
     look: () => { showView.setVehicle(ui.vehicle); showView.setPaint(ui.paint); if (me() >= 0) net.sock.emit('look', look()); },
     join,
@@ -146,11 +146,15 @@ async function main() {
   });
   net.sock.on('connect', hello);
   if (net.sock.connected) hello();
-  let warnHost = false;
+  let warnHost = false, offline = false, looking = false;
   net.peer?.on('hosting', (role) => {
-    warnHost = role === 'host';
-    if (role === 'offline') ui.toast('Could not reach the matchmaking service, so invites are off. You can still race the bots.', 7000);
+    if (role === 'offline') ui.toast('No answer from the matchmaking service yet, so friends cannot join. Race the bots while it keeps trying.', 7000);
+    else if (role === 'moving') ui.toast('Found the others. Joining them…', 60000);
+    else if (offline && role === 'host') ui.toast('Friends can join you now');
+    else if (looking) ui.toast(role === 'guest' ? 'You are in' : 'Nobody is here yet. Share the link.');
+    warnHost = role === 'host'; offline = role === 'offline'; looking = false;
   });
+  if (net.peer && !net.sock.connected) setTimeout(() => { if (!net.sock.connected) { looking = true; ui.toast('Looking for the room…', 60000); } }, 1500);
   net.sock.on('disconnect', () => ui.toast('Connection lost. Reconnecting…', 60000));
   net.sock.io.on('reconnect', () => ui.toast('Back online'));
   net.sock.on('room', (r) => { room = r; roster = new Map(r.roster.map((x) => [x.id, x])); refresh();

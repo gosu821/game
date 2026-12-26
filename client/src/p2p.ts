@@ -8,6 +8,7 @@ import type { ClientToServer, ServerToClient } from '../../shared/protocol.ts';
  * Whoever opens a room first claims its name on a public signalling broker and runs the real game
  * server (server/hub.ts) inside their tab. Everyone else connects straight to that tab over WebRTC.
  * If the host leaves, the others race to claim the name and carry on in a fresh room.
+ * A tab that cannot reach the broker plays alone against bots and keeps trying in the background.
  */
 type Fn = (...args: never[]) => unknown;
 type Frame = string | ArrayBuffer;
@@ -21,7 +22,8 @@ class End<In, Out> {
   private handlers = new Map<string, Fn[]>();
   private acks = new Map<number, Fn>();
   private n = 0;
-  heard = performance.now();
+  /** watchdog ticks since the far side last spoke. Counting ticks, not time, forgives a tab that froze. */
+  quiet = 0;
   readonly volatile = { emit: <E extends keyof Out>(event: E, ...args: Args<Out[E]>) => { if (this.buffered() < MAX_BUFFER) this.emit(event, ...args); } };
 
   constructor(readonly id: string, private send: (f: Frame) => void, private binaryIn: keyof In & string, private buffered: () => number = () => 0) {}
@@ -39,7 +41,7 @@ class End<In, Out> {
   fire(event: string, args: unknown[]) { for (const f of this.handlers.get(event) ?? []) (f as (...a: unknown[]) => unknown)(...args); }
 
   receive(f: unknown) {
-    this.heard = performance.now();
+    this.quiet = 0;
     if (f instanceof ArrayBuffer) { this.fire(this.binaryIn, [f]); return; }
     if (typeof f !== 'string') return;
     let m: unknown;
@@ -51,8 +53,12 @@ class End<In, Out> {
   }
 }
 
-interface Local { connect: () => void; disconnect: () => void; reconnect: () => void; hosting: (v: 'host' | 'guest' | 'offline') => void }
+/** solo: playing, name not claimed yet. offline: same, and the broker did not answer. moving: leaving a solo room for the real one. */
+export type Role = 'host' | 'guest' | 'solo' | 'offline' | 'moving';
+interface Local { connect: () => void; disconnect: () => void; reconnect: () => void; hosting: (v: Role) => void }
 type ClientEnd = End<ServerToClient & Local, ClientToServer>;
+
+const ANSWER_MS = 15000; // a slow laptop compiling shaders can take ten seconds to open a socket
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const newId = () => Math.random().toString(36).slice(2);
@@ -74,7 +80,7 @@ export class PeerSocket {
   readonly io = { on: (_: 'reconnect', f: () => void) => { this.bus.on('reconnect', f); } };
   readonly volatile: ClientEnd['volatile'] = { emit: (e, ...a) => this.end?.volatile.emit(e, ...a) };
 
-  constructor(private code: string) { this.code = cleanCode(code); void this.run(); }
+  constructor(private code: string, private invited: boolean) { this.code = cleanCode(code); void this.run(); }
 
   on<E extends keyof (ServerToClient & Local)>(event: E, f: (ServerToClient & Local)[E]) { this.bus.on(event, f); return this; }
   emit: ClientEnd['emit'] = (e, ...a) => { this.end?.emit(e, ...a); };
@@ -88,22 +94,31 @@ export class PeerSocket {
     const open = (id: string) => new Promise<PeerType | 'taken' | 'unreachable'>((res) => {
       const p = new Peer(id, opts);
       const fail = (why: 'taken' | 'unreachable') => { p.destroy(); res(why); };
-      const t = setTimeout(() => fail('unreachable'), 7000);
+      const t = setTimeout(() => fail('unreachable'), ANSWER_MS);
       p.once('open', () => { clearTimeout(t); res(p); });
       p.once('error', (e) => { clearTimeout(t); fail(e.type === 'unavailable-id' ? 'taken' : 'unreachable'); });
     });
 
     let me: PeerType | null = null;
+    // Nobody can be waiting in a room we just made up, so play at once and claim the name meanwhile.
+    let own = this.invited ? null : this.openRoom('solo');
     for (let misses = 0; ; ) {
-      const host = await open(this.peerId);
-      if (host === 'unreachable') {
-        // No broker: a solo race against bots still works. Someone who was already playing with others keeps trying.
-        if (this.everOnline && ++misses < 4) { await wait(1500); continue; }
-        await this.host(null);
-        return;
+      const got = await open(this.peerId);
+      if (got === 'unreachable') {
+        misses++;
+        if (own ? misses === 1 : misses >= (this.everOnline ? 4 : 2)) { if (own) this.bus.fire('hosting', ['offline']); else own = this.openRoom('offline'); }
+        await wait(own ? 5000 : 1500);
+        continue;
       }
-      if (host !== 'taken') { await this.host(host); return; }
+      if (got !== 'taken') { if (own) this.bus.fire('hosting', ['host']); else own = this.openRoom('host'); this.accept(got, own.hub); return; }
       misses = 0;
+      if (own) {
+        // Someone else opened this room while we were cut off. Finish the current race, then go to them.
+        if (own.busy()) { await wait(2000); continue; }
+        own.close(); own = null;
+        this.down();
+        this.bus.fire('hosting', ['moving']);
+      }
       if (!me || me.destroyed || me.disconnected) { me?.destroy(); const p = await open(`${this.peerId}-${newId()}`); me = typeof p === 'string' ? null : p; }
       if (me) await this.join(me);
       // Spread out, so that one of the survivors becomes the new host and the rest find it.
@@ -111,7 +126,7 @@ export class PeerSocket {
     }
   }
 
-  private up(end: ClientEnd, role: 'host' | 'guest' | 'offline') {
+  private up(end: ClientEnd, role: Role) {
     this.end = end;
     // forward everything the far side says to whoever subscribed here
     end.fire = (event, args) => this.bus.fire(event, args);
@@ -130,46 +145,44 @@ export class PeerSocket {
       const conn = me.connect(this.peerId, { serialization: 'raw', reliable: true });
       let done = false, watch: ReturnType<typeof setInterval> | undefined;
       const finish = () => { if (done) return; done = true; clearTimeout(t); clearInterval(watch); me.off('error', finish); conn.close(); this.down(); res(); };
-      const t = setTimeout(finish, 9000);
+      const t = setTimeout(finish, ANSWER_MS);
       me.on('error', finish); // peer-unavailable: the name is still held, but nobody is there
       conn.on('close', finish); conn.on('error', finish);
       conn.on('open', () => {
         clearTimeout(t);
         const end: ClientEnd = new End(newId(), (f) => { if (conn.open) void conn.send(f); }, 'snap', () => conn.dataChannel?.bufferedAmount ?? 0);
         conn.on('data', (d) => end.receive(d));
-        watch = setInterval(() => { if (performance.now() - end.heard > 6000) finish(); }, 1000);
+        watch = setInterval(() => { if (++end.quiet > 6) finish(); }, 1000);
         this.up(end, 'guest');
       });
     });
   }
 
-  /** Run the game server in this tab. Stays up until the tab closes. */
-  private async host(peer: PeerType | null) {
-    const hub = new Hub();
-    steadyClock(() => hub.tick());
+  /** Run the game server in this tab and take a place in it, using the same messages minus the network. */
+  private openRoom(role: Role) {
+    const hub = new Hub(), stop = steadyClock(() => hub.tick());
+    let near: ClientEnd, far: End<ClientToServer, ServerToClient>, open = true;
+    near = new End('self', (f) => queueMicrotask(() => far.receive(f)), 'snap');
+    far = new End('self', (f) => queueMicrotask(() => { if (open) near.receive(f); }), 'input');
+    const leave = hub.connect(far as HubSock);
+    this.up(near, role);
+    return { hub, busy: () => [...hub.rooms.values()].some((r) => r.phaseName !== 'Lobby' && r.phaseName !== 'Results'), close: () => { open = false; leave(); stop(); } };
+  }
 
-    const attach = (conn: DataConnection) => conn.on('open', () => {
+  /** Let others in, until the tab closes. */
+  private accept(peer: PeerType, hub: Hub) {
+    peer.on('connection', (conn: DataConnection) => conn.on('open', () => {
       const end = new End<ClientToServer, ServerToClient>(newId(), (f) => { if (conn.open) void conn.send(f); }, 'input', () => conn.dataChannel?.bufferedAmount ?? 0);
       const close = hub.connect(end as HubSock);
       conn.on('data', (d) => { if ((d instanceof ArrayBuffer ? d.byteLength : String(d).length) <= MAX_FRAME) end.receive(d); });
-      const watch = setInterval(() => { if (performance.now() - end.heard > 12000) conn.close(); }, 2000);
+      const watch = setInterval(() => { if (++end.quiet > 9) conn.close(); }, 2000);
       const gone = () => { clearInterval(watch); close(); };
       conn.once('close', gone); conn.once('error', gone);
-    });
-    if (peer) {
-      peer.on('connection', attach);
-      // Players already here do not need the broker, but newcomers do.
-      peer.on('disconnected', () => { setTimeout(() => { if (!peer.destroyed && peer.disconnected) peer.reconnect(); }, 2000); });
-      peer.on('error', () => {});
-      addEventListener('pagehide', () => peer.destroy());
-      addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
-    }
-
-    // our own seat uses the same messages, minus the network
-    let near: ClientEnd, far: End<ClientToServer, ServerToClient>;
-    near = new End('self', (f) => queueMicrotask(() => far.receive(f)), 'snap');
-    far = new End('self', (f) => queueMicrotask(() => near.receive(f)), 'input');
-    hub.connect(far as HubSock);
-    this.up(near, peer ? 'host' : 'offline');
+    }));
+    // Players already here do not need the broker, but newcomers do.
+    peer.on('disconnected', () => { setTimeout(() => { if (!peer.destroyed && peer.disconnected) peer.reconnect(); }, 2000); });
+    peer.on('error', () => {});
+    addEventListener('pagehide', () => peer.destroy());
+    addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
   }
 }

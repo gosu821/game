@@ -21,8 +21,10 @@ function staticRoom() {
 
 /** With a server: always talks to the origin that served the page, so LAN IPs, localhost and https://*.app.github.dev all just work. */
 export class Net {
+  /** came through a link that names a room */
+  readonly invited = roomFromUrl() !== '';
   room = STATIC ? staticRoom() : roomFromUrl();
-  readonly peer = STATIC ? new PeerSocket(this.room) : null;
+  readonly peer = STATIC ? new PeerSocket(this.room, this.invited) : null;
   readonly sock = (this.peer ?? io(window.location.origin, { transports: ['websocket', 'polling'], reconnectionDelay: 500, reconnectionDelayMax: 3000 })) as Socket<ServerToClient, ClientToServer>;
   ping = 0;
 
