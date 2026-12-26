@@ -8,7 +8,8 @@ import { Sound, type EngineState } from './audio.ts';
 import { CameraRig } from './camera.ts';
 import { HiggsfieldCinematicManager } from './cinematic/HiggsfieldCinematicManager.ts';
 import { Controls } from './input.ts';
-import { Net } from './net.ts';
+import { Net, STATIC } from './net.ts';
+import type { Role } from './p2p.ts';
 import { CarFactory, type CarView } from './render/car.ts';
 import { buildCity } from './render/city.ts';
 import { CAR_LIGHTS, shared } from './render/lighting.ts';
@@ -64,6 +65,8 @@ async function main() {
   const join = () => { sound.unlock(); if (net.peer && !net.sock.connected) { wanted = true; ui.toast('Looking for the room…', 60000); return; } net.sock.emit('join', { ...look(), key: tabKey }, (id) => { if (id < 0) { ui.toast('This room is full. Try again in a moment.'); return; } sim.setMe(id); wanted = true; garage = false; rig.cut(); refresh(); }); };
   const ui = new UI({
     look: () => { showView.setVehicle(ui.vehicle); showView.setPaint(ui.paint); if (me() >= 0) net.sock.emit('look', look()); },
+    create: () => { ui.entry = false; net.pin(); join(); refresh(); },
+    enter: (code) => { location.search = `?room=${code}`; },
     join,
     start: () => net.sock.emit('start'),
     rematch: () => { if (me() < 0) join(); else net.sock.emit('start'); },
@@ -76,6 +79,7 @@ async function main() {
     volume: (v) => { sound.setVolume(v); cine.volume = v; },
     hover: () => sound.hover(), click: () => { sound.unlock(); sound.click(); },
   });
+  ui.entry = STATIC && !net.invited;
   await document.fonts.load('italic 800 40px "Saira Variable"').catch(() => {});
 
   // ------------------------------------------------------------ world
@@ -146,18 +150,25 @@ async function main() {
   });
   net.sock.on('connect', hello);
   if (net.sock.connected) hello();
-  let warnHost = false, offline = false, looking = false;
-  net.peer?.on('hosting', (role) => {
+  let warnHost = false, offline = false, looking = false, met = false;
+  const onRole = (role: Role) => {
+    if (role === 'blocked') { looking = true; ui.toast('Found the room, but your network blocks the connection. Try another network or a phone hotspot. Still trying…', 60000); return; }
     if (role === 'offline') ui.toast('No answer from the matchmaking service yet, so friends cannot join. Race the bots while it keeps trying.', 7000);
     else if (role === 'moving') ui.toast('Found the others. Joining them…', 60000);
     else if (offline && role === 'host') ui.toast('Friends can join you now');
-    else if (looking) ui.toast(role === 'guest' ? 'You are in' : 'Nobody is here yet. Share the link.');
+    else if (role === 'host' && net.invited && !met) ui.toast(`Nobody is in room ${net.room} yet, so you are the host.`, 5000);
+    else if (looking) ui.toast('You are in');
+    met = true;
     warnHost = role === 'host'; offline = role === 'offline'; looking = false;
-  });
+  };
+  net.peer?.on('hosting', onRole);
+  if (net.peer?.role) onRole(net.peer.role);
   if (net.peer && !net.sock.connected) setTimeout(() => { if (!net.sock.connected) { looking = true; ui.toast('Looking for the room…', 60000); } }, 1500);
   net.sock.on('disconnect', () => ui.toast('Connection lost. Reconnecting…', 60000));
   net.sock.io.on('reconnect', () => ui.toast('Back online'));
-  net.sock.on('room', (r) => { room = r; roster = new Map(r.roster.map((x) => [x.id, x])); refresh();
+  net.sock.on('room', (r) => {
+    if (room && me() >= 0 && r.host === me() && room.host >= 0 && room.host !== me() && r.joined > 1) ui.toast('You are the host now. You start the next race.', 5000);
+    room = r; roster = new Map(r.roster.map((x) => [x.id, x])); refresh();
     if (warnHost && r.joined + r.watching > 1) { warnHost = false; ui.toast('This room runs in your tab. Keep it open while the others play.', 7000); }
   });
   net.sock.on('snap', (b) => { sim.receive(b); if (sim.phase !== phase) onPhase(sim.phase, phase); });

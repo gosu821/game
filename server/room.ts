@@ -28,6 +28,8 @@ const COUNTDOWN_SECONDS = 3.5;
 const FINISH_SECONDS = 6.5;
 const FINISH_SCALE = 0.18;
 const RESULTS_SECONDS = 60;
+/** sim ticks without input before an absent host stops holding everyone up */
+const AWAY_TICKS = 60 * 60;
 
 const BOT_NAMES = ['Sable', 'Kite', 'Dray', 'Moth', 'Calder', 'Juno', 'Brack', 'Wren', 'Ozzo', 'Tamsin', 'Vale', 'Pike', 'Lark', 'Nim', 'Corvo', 'Hexley'];
 
@@ -55,13 +57,17 @@ interface Driver {
   skip: boolean;
 }
 
-interface Member { sock: Sock; driver: Driver | null; chatAt: number; ping: number }
+/** rank: order of arrival; the lowest seated rank hosts */
+interface Member { sock: Sock; rank: number; driver: Driver | null; chatAt: number; ping: number }
 
 export class Room {
   readonly members = new Map<string, Member>();
   /** seconds with nobody connected */
   idle = 0;
   private drivers = new Map<number, Driver>();
+  private arrivals = 0;
+  /** seat key to rank, so the host is still the host after a reload */
+  private ranks = new Map<string, number>();
   private world: World = { cars: [], overtime: false };
   private phase = Phase.Lobby;
   private clock = 0;
@@ -81,12 +87,19 @@ export class Room {
   }
 
   get humans() { return [...this.drivers.values()].filter((d) => d.sock).length; }
+  /** Whoever opened the room, or the next to arrive once they leave or wander off. */
+  private get host(): Driver | null {
+    const seated = [...this.members.values()].filter((m) => m.driver).sort((a, b) => a.rank - b.rank);
+    return (seated.find((m) => m.driver!.starved < AWAY_TICKS) ?? seated[0])?.driver ?? null;
+  }
+  private isHost(sock: Sock) { const d = this.members.get(sock.id)?.driver; return !!d && d === this.host; }
+
   get phaseName() { return Phase[this.phase]; }
 
   // ------------------------------------------------------------ membership
 
   add(sock: Sock) {
-    this.members.set(sock.id, { sock, driver: null, chatAt: 0, ping: 0 });
+    this.members.set(sock.id, { sock, rank: this.arrivals++, driver: null, chatAt: 0, ping: 0 });
     sock.emit('room', this.info());
     if (this.phase === Phase.Results) sock.emit('results', this.results);
     this.rosterDirty = true;
@@ -107,6 +120,10 @@ export class Room {
     const racing = this.phase !== Phase.Lobby && this.phase !== Phase.Results;
     const bots = [...this.drivers.values()].filter((d) => !d.sock).sort((a, b) => this.car(b.id)!.dist - this.car(a.id)!.dist);
     const key = typeof p.key === 'string' ? p.key.slice(0, 40) : '';
+    if (key) {
+      m.rank = Math.min(m.rank, this.ranks.get(key) ?? m.rank);
+      if (this.ranks.size < 200) this.ranks.set(key, m.rank);
+    }
     const own = racing && key ? bots.find((b) => b.key === key) : undefined;
     let d: Driver;
     if (own) {
@@ -226,7 +243,7 @@ export class Room {
       const c = this.car(d.id)!;
       const g = gridSlot(slot);
       placeCar(c, g.s, g.lat);
-      Object.assign(c, { dist: g.dist, nitro: 50, hp: 100, wreck: 0, ghost: 0, boost: 0, draft: 0, burning: false, hitBy: -1, hitT: 0 });
+      Object.assign(c, { dist: g.dist, nitro: 50, hp: 100, wreck: 0, ghost: 0, boost: 0, draft: 0, burning: false, spent: false, hitBy: -1, hitT: 0 });
       copyInput(c.input, NEUTRAL);
     });
   }
@@ -234,7 +251,7 @@ export class Room {
   // ------------------------------------------------------------ requests
 
   start(sock: Sock) {
-    if (!this.members.get(sock.id)?.driver) return;
+    if (!this.isHost(sock)) return;
     if (this.phase !== Phase.Lobby && this.phase !== Phase.Results) return;
     this.setPhase(Phase.Intro);
   }
@@ -247,7 +264,7 @@ export class Room {
   }
 
   setGrid(sock: Sock, size: number) {
-    if (!this.members.get(sock.id)?.driver || this.phase !== Phase.Lobby) return;
+    if (!this.isHost(sock) || this.phase !== Phase.Lobby) return;
     this.gridSize = clamp(Math.floor(Number(size)) || 1, 1, MAX_PLAYERS);
     this.fill();
     this.rosterDirty = true;
@@ -425,7 +442,7 @@ export class Room {
 
   private info(): RoomInfo {
     return {
-      code: this.code, phase: this.phase, gridSize: this.gridSize,
+      code: this.code, phase: this.phase, gridSize: this.gridSize, host: this.host?.id ?? -1,
       watching: this.members.size - this.humans, joined: this.humans,
       roster: [...this.drivers.values()].map((d) => ({
         id: d.id, name: d.name, vehicle: d.vehicle, paint: d.paint, bot: !d.sock, auto: d.auto, takedowns: d.takedowns, wins: d.wins, ping: d.ping,

@@ -23,6 +23,8 @@ export interface RoomInfo {
   code: string;
   phase: Phase;
   gridSize: number;
+  /** driver id of the host, who alone starts races and sets the grid size; -1 with nobody seated */
+  host: number;
   roster: RosterEntry[];
   watching: number;
   joined: number;
@@ -103,7 +105,7 @@ export function encodeSnapshot(s: Omit<Snapshot, 'ack' | 'queued'>): ArrayBuffer
     d.setUint8(o, c.id);
     d.setUint8(o + 1, c.vehicle);
     const i = c.input;
-    d.setUint8(o + 2, (i.throttle > 0.5 ? 1 : 0) | (i.brake > 0.5 ? 2 : 0) | (i.nitro ? 4 : 0) | (i.drift ? 8 : 0) | (c.burning ? 16 : 0));
+    d.setUint8(o + 2, (i.throttle > 0.5 ? 1 : 0) | (i.brake > 0.5 ? 2 : 0) | (i.nitro ? 4 : 0) | (i.drift ? 8 : 0) | (c.burning ? 16 : 0) | (c.spent ? 32 : 0));
     d.setInt8(o + 3, Math.round(i.steer * 127));
     const v = [c.x, c.z, c.yaw, c.vx, c.vz, c.yr, c.s, c.lat, c.dist, c.nitro, c.hp, c.wreck, c.ghost, c.boost];
     for (let k = 0; k < F; k++) d.setFloat32(o + 4 + k * 4, v[k], true);
@@ -133,7 +135,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
       id: d.getUint8(o), vehicle: d.getUint8(o + 1),
       x: f(0), z: f(1), yaw: f(2), vx: f(3), vz: f(4), yr: f(5), s: f(6), lat: f(7), dist: f(8),
       nitro: f(9), hp: f(10), wreck: f(11), ghost: f(12), boost: f(13),
-      i: -1, draft: 0, burning: !!(fl & 16), hitBy: -1, hitT: 0,
+      i: -1, draft: 0, burning: !!(fl & 16), spent: !!(fl & 32), hitBy: -1, hitT: 0,
       input: { steer: d.getInt8(o + 3) / 127, throttle: fl & 1 ? 1 : 0, brake: fl & 2 ? 1 : 0, nitro: !!(fl & 4), drift: !!(fl & 8) },
     });
     o += CAR_BYTES;

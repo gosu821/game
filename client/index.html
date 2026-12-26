@@ -30,10 +30,15 @@
     </section>
 
     <aside class="grid" aria-label="Room">
+      <form id="entry" hidden>
+        <h2>Got a room code?</h2>
+        <div><input id="code" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Room code" aria-label="Room code" /><button class="solid small">Join room</button></div>
+        <p>Or open the link a teammate sent you.</p>
+      </form>
       <div class="invite">
         <canvas id="qr" width="132" height="132"></canvas>
         <div>
-          <h2>Invite the office</h2>
+          <h2 id="invite-code">Invite the team</h2>
           <p id="join-url"></p>
           <button id="copy-title" class="solid small">Copy join link</button>
         </div>

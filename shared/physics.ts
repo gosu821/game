@@ -47,6 +47,8 @@ export interface Car {
   input: Input;
   /** true while nitro is actually burning */
   burning: boolean;
+  /** ran dry, or was pressed too low, with the button still down; clears when it is let go */
+  spent: boolean;
   /** server only: who touched us last, for takedown credit */
   hitBy: number;
   hitT: number;
@@ -66,10 +68,13 @@ export interface Sink {
   respawn?(car: Car): void;
 }
 
+/** charge needed to light the nitro; once lit it burns to empty */
+export const NITRO_MIN = 20;
+
 export function makeCar(id: number, vehicle: number): Car {
   return {
     id, vehicle, x: 0, z: 0, yaw: 0, vx: 0, vz: 0, yr: 0, i: 0, s: 0, lat: 0, dist: 0,
-    nitro: 50, hp: 100, wreck: 0, ghost: 0, boost: 0, draft: 0, input: { ...NEUTRAL }, burning: false, hitBy: -1, hitT: 0,
+    nitro: 50, hp: 100, wreck: 0, ghost: 0, boost: 0, draft: 0, input: { ...NEUTRAL }, burning: false, spent: false, hitBy: -1, hitT: 0,
   };
 }
 
@@ -169,7 +174,9 @@ function stepCar(c: Car, w: World, lead: number, dt: number, sink?: Sink) {
   const fr = track.samples[c.i];
 
   // --- longitudinal
-  c.burning = inp.nitro && c.nitro > 0 && vf > 5;
+  if (!inp.nitro) c.spent = false;
+  else if (c.nitro <= 0 || (!c.burning && c.nitro < NITRO_MIN)) c.spent = true;
+  c.burning = inp.nitro && !c.spent && vf > 5;
   if (c.boost > 0) c.boost -= dt;
   const catchUp = clamp((lead - c.dist) / 900, 0, 1);
   let top = spec.top * (1 + catchUp * 0.05 + c.draft * 0.05);

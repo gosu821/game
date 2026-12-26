@@ -8,22 +8,16 @@ export const STATIC = import.meta.env.MODE === 'pages';
 const roomFromUrl = () => (new URLSearchParams(location.search).get('room') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
 
 /** The static site is public, so a visitor without an invite gets a private room of their own. */
-function staticRoom() {
-  const given = roomFromUrl();
-  if (given) return given;
+const freshRoom = () => {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => letters[b % letters.length]).join('');
-  const url = new URL(location.href);
-  url.searchParams.set('room', code);
-  history.replaceState(null, '', url);
-  return code;
-}
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => letters[b % letters.length]).join('');
+};
 
 /** With a server: always talks to the origin that served the page, so LAN IPs, localhost and https://*.app.github.dev all just work. */
 export class Net {
   /** came through a link that names a room */
   readonly invited = roomFromUrl() !== '';
-  room = STATIC ? staticRoom() : roomFromUrl();
+  room = roomFromUrl() || (STATIC ? freshRoom() : '');
   readonly peer = STATIC ? new PeerSocket(this.room, this.invited) : null;
   readonly sock = (this.peer ?? io(window.location.origin, { transports: ['websocket', 'polling'], reconnectionDelay: 500, reconnectionDelayMax: 3000 })) as Socket<ServerToClient, ClientToServer>;
   ping = 0;
@@ -35,6 +29,9 @@ export class Net {
       this.sock.volatile.emit('hb', this.ping, () => { const r = performance.now() - t; this.ping = this.ping ? this.ping * 0.7 + r * 0.3 : r; });
     }, 1000);
   }
+
+  /** Put the room in the address bar, so a reload comes back to it. */
+  pin() { const url = new URL(location.href); url.searchParams.set('room', this.room); history.replaceState(null, '', url); }
 
   sendInputs(list: SeqInput[]) { if (list.length && this.sock.connected) this.sock.emit('input', encodeInputs(list)); }
 

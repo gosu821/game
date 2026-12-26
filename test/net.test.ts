@@ -71,7 +71,7 @@ describe('one port', () => {
 
 describe('rooms', { concurrency: true }, () => {
   it('runs a whole round for two players, then a rematch', async () => {
-    const [a, b] = await Promise.all([connect('duel'), connect('duel')]);
+    const a = await connect('duel'), b = await connect('duel'); // in this order: the first one in is the host
     assert.equal(a.code, 'DUEL');
     await a.join('Ada', 1); await b.join('  Bo\u0007 ', 99);
     assert.notEqual(a.id, b.id);
@@ -96,7 +96,9 @@ describe('rooms', { concurrency: true }, () => {
     clearInterval(throttle);
     assert.equal(a.results.length, 8);
     assert.ok(a.results[0].dist >= a.results[7].dist);
-    b.sock.emit('start');
+    b.sock.emit('start'); await sleep(200);
+    assert.equal(a.snap!.phase, Phase.Results, 'only the host can call a rematch');
+    a.sock.emit('start');
     await a.phase(Phase.Countdown);
     assert.ok(Math.abs(a.car()!.dist) < 120, 'rematch puts everyone back on the grid');
   });
@@ -123,6 +125,21 @@ describe('rooms', { concurrency: true }, () => {
     await until('bot takeover', () => a.room?.roster.find((r) => r.id === late.id)?.bot);
     assert.ok(a.car(late.id), 'their car stays in the race');
     await until('autopilot for a silent tab', () => a.room?.roster.find((r) => r.id === a.id)?.auto);
+  });
+
+  it('lets only the host run the room, and passes the job on', async () => {
+    const a = await connect('boss'), b = await connect('boss'), c = await connect('boss');
+    await b.join('Bo', 0, 'k-b');
+    await until('first seated hosts', () => b.room?.host === b.id);
+    await a.join('Ada', 0, 'k-a'); await c.join('Chi', 0, 'k-c');
+    await until('the opener takes over once seated', () => c.room?.host === a.id);
+    b.sock.emit('start'); b.sock.emit('grid', 3); await sleep(300);
+    assert.equal(b.snap!.phase, Phase.Lobby); assert.equal(b.room!.gridSize, 8);
+    a.sock.emit('grid', 5); await until('grid size', () => b.room?.gridSize === 5);
+    a.sock.disconnect(); await until('next in line', () => c.room?.host === b.id);
+    const back = await connect('boss'); await back.join('Ada', 0, 'k-a');
+    await until('the opener is host again after a reload', () => c.room?.host === back.id);
+    back.sock.emit('start'); await c.phase(Phase.Race);
   });
 
   it('gives a dropped player their own car back', async () => {

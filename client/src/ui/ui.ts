@@ -1,6 +1,6 @@
 import QRCode from 'qrcode';
 import { clamp } from '../../../shared/math.ts';
-import { lapOf, type Car } from '../../../shared/physics.ts';
+import { NITRO_MIN, lapOf, type Car } from '../../../shared/physics.ts';
 import { EMOTES, Phase, QUICK_CHAT, type ResultRow, type RoomInfo, type RosterEntry } from '../../../shared/protocol.ts';
 import { track } from '../../../shared/track.ts';
 import { PAINTS, VEHICLES } from '../../../shared/vehicles.ts';
@@ -12,7 +12,7 @@ export const paintCss = (i: number) => '#' + PAINTS[i].hex.toString(16).padStart
 const fmtLap = (s: number) => (s > 0 ? `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}` : '–');
 
 export interface UiHooks {
-  look(): void; join(): void; start(): void; rematch(): void; garage(): void; leave(): void;
+  look(): void; create(): void; enter(code: string): void; join(): void; start(): void; rematch(): void; garage(): void; leave(): void;
   grid(n: number): void; chat(t: string): void; emote(i: number): void;
   quality(q: Quality): void; volume(v: number): void; hover(): void; click(): void;
 }
@@ -24,6 +24,8 @@ export class UI {
   vehicle = clamp(Number(localStorage.getItem('apex.vehicle') ?? 0) || 0, 0, VEHICLES.length - 1);
   paint = clamp(Number(localStorage.getItem('apex.paint') ?? Math.floor(Math.random() * PAINTS.length)) || 0, 0, PAINTS.length - 1);
   joinUrl = location.href;
+  /** still choosing between a new room and somebody else's */
+  entry = false;
   private rows = new Map<number, { li: HTMLLIElement; pos: HTMLElement; name: HTMLElement; gap: HTMLElement; key: string }>();
   private dots = new Map<number, SVGCircleElement>();
   private tags = new Map<number, { el: HTMLElement; emote: HTMLElement; until: number; name: string }>();
@@ -50,6 +52,12 @@ export class UI {
     n.value = this.name;
     n.addEventListener('input', () => { this.name = n.value; this.save(); h.look(); });
     n.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
+
+    $('entry').addEventListener('submit', (e) => {
+      e.preventDefault(); h.click(); this.save();
+      const c = $<HTMLInputElement>('code'), code = c.value.toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      if (code) h.enter(code); else { this.toast('Type the room code first'); c.focus(); }
+    });
 
     const form = $<HTMLFormElement>('chat-form'), ci = $<HTMLInputElement>('chat-input');
     form.addEventListener('submit', (e) => { e.preventDefault(); if (ci.value.trim()) h.chat(ci.value); ci.value = ''; this.chatOpen(false); });
@@ -138,23 +146,39 @@ export class UI {
   setRoom(r: RoomInfo, me: number) {
     this.gridSize = r.gridSize;
     $('grid-size').textContent = String(Math.max(r.gridSize, r.joined));
-    for (const id of ['grid-less', 'grid-more']) $<HTMLButtonElement>(id).disabled = me < 0 || r.phase !== Phase.Lobby;
+    for (const id of ['grid-less', 'grid-more']) $<HTMLButtonElement>(id).disabled = me < 0 || me !== r.host || r.phase !== Phase.Lobby;
     const humans = r.roster.filter((x) => !x.bot);
     $('room-line').textContent = `Room ${r.code}. ${humans.length === 0 ? 'Nobody on the grid yet.' : humans.length === 1 ? '1 driver on the grid.' : `${humans.length} drivers on the grid.`}`;
     const live = r.phase !== Phase.Lobby && r.phase !== Phase.Results;
-    const go = $('go'), note = $('go-note');
-    if (me < 0) {
+    const host = r.roster.find((x) => x.id === r.host), mine = me >= 0 && me === r.host;
+    $('invite-code').textContent = `Room ${r.code}`;
+    document.body.classList.toggle('entry', this.entry); $('entry').hidden = !this.entry;
+    const go = $<HTMLButtonElement>('go'), note = $('go-note');
+    go.disabled = me >= 0 && !mine;
+    if (this.entry) {
+      $('room-line').textContent = 'Create a room for the team, or join one that is already open.';
+      go.textContent = 'Create a room';
+      note.textContent = 'You are the host: invite everyone, then start the race.';
+      this.goAction = () => this.h.create();
+    } else if (me < 0) {
       go.textContent = live ? 'Jump in now' : 'Join the grid';
-      note.textContent = live ? 'A race is running. You take over a bot mid-pack.' : `Bots fill the empty slots, so you can race alone.`;
+      note.textContent = live ? 'A race is running. You take over a bot mid-pack.' : host ? `${host.name} is the host and starts the race.` : 'First on the grid hosts the race. Bots fill the empty slots.';
       this.goAction = () => this.h.join();
-    } else {
+    } else if (mine) {
       go.textContent = 'Start the race';
-      note.textContent = 'Anyone on the grid can start. Latecomers can drop in mid-race.';
+      note.textContent = humans.length > 1 ? `You are the host. ${humans.length} drivers are ready.` : 'You are the host. Send the link, then start when the team is in.';
       this.goAction = () => this.h.start();
+    } else {
+      go.textContent = 'Waiting for the host';
+      note.textContent = `${host?.name ?? 'The host'} starts the race. Pick your car meanwhile.`;
+      this.goAction = () => {};
     }
+    const again = $<HTMLButtonElement>('rematch');
+    again.disabled = me >= 0 && !mine;
+    again.textContent = me < 0 ? 'Join the grid' : mine ? 'Rematch' : `Waiting for ${host?.name ?? 'the host'}`;
     $('grid-list').replaceChildren(...[...humans, ...r.roster.filter((x) => x.bot)].map((x) => {
       const li = el('li', x.bot ? 'bot' : ''), i = el('i'); i.style.setProperty('--c', paintCss(x.paint));
-      li.append(i, el('b', '', x.name + (x.id === me ? ' (you)' : '')), el('span', '', x.bot ? 'bot' : [x.wins ? `${x.wins} won` : '', VEHICLES[x.vehicle].name].filter(Boolean).join(', ')));
+      li.append(i, el('b', '', x.name + (x.id === me ? ' (you)' : '')), el('span', '', x.bot ? 'bot' : [x.id === r.host ? 'Host' : '', x.wins ? `${x.wins} won` : '', VEHICLES[x.vehicle].name].filter(Boolean).join(', ')));
       return li;
     }));
     $('n-players').textContent = `${humans.length} online`;
@@ -237,10 +261,11 @@ export class UI {
     this.revPath.setAttribute('stroke-dashoffset', String(this.revLen * (1 - rev)));
     this.revPath.setAttribute('stroke', rev > 0.92 ? '#ff4a2e' : '#f1ede4');
     $('nitro').style.transform = `scaleX(${c.nitro / 100})`;
+    $('nitro').classList.toggle('low', !c.burning && c.nitro < NITRO_MIN);
     $('hull').style.transform = `scaleX(${clamp(c.hp / 100, 0, 1)})`;
     $('hull').parentElement!.classList.toggle('low', c.hp < 35);
     $('dash').classList.toggle('burning', c.burning);
-    $('state').textContent = c.wreck > 0 ? 'Rebuilding' : c.burning ? 'Nitro' : c.boost > 0 ? 'Boost pad' : c.draft > 0.2 ? 'Slipstream' : c.input.drift && v > 14 ? 'Drift charge' : c.ghost > 0 ? 'No contact' : '';
+    $('state').textContent = c.wreck > 0 ? 'Rebuilding' : c.burning ? 'Nitro' : c.spent ? 'Nitro empty: let go, then press again' : c.boost > 0 ? 'Boost pad' : c.draft > 0.2 ? 'Slipstream' : c.input.drift && v > 14 ? 'Drift charge' : c.ghost > 0 ? 'No contact' : '';
     const f = track.samples[c.i];
     $('wrongway').classList.toggle('on', c.wreck <= 0 && c.vx * f.tx + c.vz * f.tz < -6);
   }
@@ -279,7 +304,6 @@ export class UI {
       for (const t of [String(i + 1), r.name, (Math.max(0, r.dist) / track.length).toFixed(2), String(r.takedowns), fmtLap(r.bestLap), `${Math.round(r.topSpeed * 3.6)} km/h`]) tr.append(el('td', '', t));
       return tr;
     }));
-    $<HTMLButtonElement>('rematch').textContent = me < 0 ? 'Join the grid' : 'Rematch';
   }
   resultsNote(s: number) { $('res-note').textContent = s > 0 ? `Back to the garage in ${Math.ceil(s)}` : ''; }
 }

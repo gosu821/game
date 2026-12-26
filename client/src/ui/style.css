@@ -73,6 +73,14 @@ body:not([data-screen='boot']) #boot { opacity: 0; visibility: hidden; pointer-e
 .invite { display: grid; grid-template-columns: auto 1fr; gap: 0.9rem; background: var(--paper); color: var(--ink); padding: 0.9rem; align-items: center; }
 #qr { width: 108px; height: 108px; image-rendering: pixelated; }
 #join-url { font-size: 0.86rem; overflow-wrap: anywhere; margin: 0.15rem 0 0.6rem; color: #3b4147; user-select: text; }
+#entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.7rem; padding: 0.9rem; }
+#entry div { display: flex; gap: 0.6rem; }
+#entry button { flex: none; white-space: nowrap; }
+#entry input { flex: 1; min-width: 0; background: var(--ink); border: 0; border-left: 4px solid var(--amber); padding: 0.45rem 0.7rem; font-size: 1.15rem; font-weight: 650; text-transform: uppercase; user-select: text; }
+#entry input::placeholder { color: #7f858b; font-weight: 400; text-transform: none; }
+#entry p { color: var(--dim); font-size: 0.92rem; }
+.entry .invite, .entry .grid-head, .entry #grid-list { display: none; }
+#entry { width: 100%; }
 .grid-head { display: flex; justify-content: space-between; align-items: center; padding: 0.8rem 0.9rem 0.5rem; }
 .stepper { display: flex; align-items: center; gap: 0.35rem; font-size: 0.95rem; }
 .stepper button { width: 26px; height: 26px; background: var(--slab-2); font-weight: 700; }
@@ -140,6 +148,7 @@ body:not([data-screen='boot']) #boot { opacity: 0; visibility: hidden; pointer-e
 #rev { width: 100%; height: 26px; margin: 8px 0 5px; display: block; }
 .meter { height: 11px; background: #0c0f13cc; margin-top: 4px; transform: skewX(-20deg); }
 .meter i { display: block; height: 100%; width: 100%; transform-origin: right; background: var(--ice); }
+.meter i.low { background: var(--dim); }
 .meter.hull { height: 5px; } .meter.hull i { background: var(--paper); }
 .meter.hull.low i { background: var(--red); }
 #dash.burning .nitro i { background: #fff; box-shadow: 0 0 18px var(--ice); }
@@ -219,7 +228,7 @@ body.cine #hud > :not(#net):not(#chat) { opacity: 0; }
 @media (max-width: 860px) {
   #title { display: flex; flex-direction: column; overflow-y: auto; pointer-events: auto; background: linear-gradient(0deg, #0a0c0ff2 0, #0a0c0fd9 58%, transparent 78%); touch-action: pan-y; }
   #title header { min-height: 24vh; }
-  #title > * { flex: none; } .driver { width: 100%; align-self: stretch; } #title footer { order: 2; } .grid { order: 3; align-self: stretch; max-height: none; flex: none; } #grid-list { max-height: none; }
+  #title > * { flex: none; } .driver { width: 100%; align-self: stretch; } #title footer { order: 2; } .entry #title header { min-height: 9vh; } .entry .driver { order: 1; } body:not(.entry) .grid { order: 3; } .grid { align-self: stretch; max-height: none; flex: none; } #grid-list { max-height: none; }
   #tower { width: 168px; left: 10px; top: 40px; } #tower li { font-size: 0.82rem; height: 21px; transform: translateY(calc(var(--y) * 22px)); }
   #chat { left: 10px; bottom: 150px; width: min(270px, 60vw); } #keys { display: none; } #map { width: 100px; height: 100px; left: auto; right: 14px; top: 110px; bottom: auto; }
   #net { left: 10px; right: 10px; top: 6px; justify-content: space-between; font-size: 0.78rem; } #clock { top: 30px; } #clock b { font-size: 1.7rem; }

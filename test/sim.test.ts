@@ -74,6 +74,20 @@ test('sixteen bots race three minutes: finite state, everyone inside the walls, 
   assert.ok(laps[15] > 2.5);
 });
 
+test('holding nitro burns one tank and stops, until the button is let go', () => {
+  const { w, brains } = field(1);
+  const c = w.cars[0];
+  const run = (sec: number, nitro: boolean) => { let burnt = 0, starts = 0, was = c.burning; for (let t = 0; t < sec; t += DT) { drive(c, w, brains[0], DT, c.input); c.input.nitro = nitro; stepWorld(w, DT); if (c.burning) burnt += DT; if (c.burning && !was) starts++; was = c.burning; } return { burnt, starts }; };
+  run(4, false); c.nitro = 100;
+  const held = run(20, true);
+  assert.equal(held.starts, 1, `lit ${held.starts} times while held`);
+  assert.ok(held.burnt < 5, `burnt for ${held.burnt.toFixed(1)} s`);
+  c.nitro = 10; run(0.1, false);
+  assert.equal(run(0.5, true).burnt, 0, 'a nearly empty tank does not light');
+  run(0.1, false); c.nitro = 60;
+  assert.equal(run(0.5, true).starts, 1, 'let go, refill, press: lights again');
+});
+
 test('client replay reproduces the server exactly from a snapshot', () => {
   const { w, brains } = field(6);
   for (let k = 0; k < 600; k++) { w.cars.forEach((c, i) => drive(c, w, brains[i], DT, c.input)); stepWorld(w, DT, undefined, true); }
@@ -89,8 +103,8 @@ test('wire formats round-trip', () => {
   const inputs = [{ seq: 9, steer: -127, flags: 5 }, { seq: 10, steer: 64, flags: 8 }];
   assert.deepEqual(decodeInputs(encodeInputs(inputs)), inputs);
   assert.deepEqual(decodeInputs(new ArrayBuffer(3)), []);
-  const c = makeCar(7, 2); c.dist = 1234.5; c.input.nitro = true; c.burning = true;
+  const c = makeCar(7, 2); c.dist = 1234.5; c.input.nitro = true; c.burning = true; c.spent = true;
   const s = decodeSnapshot(personalise(encodeSnapshot({ tick: 99, phase: Phase.Finish, overtime: true, clock: 3.5, timeScale: 0.25, cars: [c] }), 4242, 3));
   assert.equal(s.ack, 4242); assert.equal(s.queued, 3); assert.equal(s.phase, Phase.Finish); assert.equal(s.overtime, true);
-  assert.equal(s.cars[0].id, 7); assert.equal(s.cars[0].dist, 1234.5); assert.ok(s.cars[0].burning && s.cars[0].input.nitro);
+  assert.equal(s.cars[0].id, 7); assert.equal(s.cars[0].dist, 1234.5); assert.ok(s.cars[0].burning && s.cars[0].spent && s.cars[0].input.nitro);
 });

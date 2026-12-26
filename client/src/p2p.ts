@@ -53,8 +53,9 @@ class End<In, Out> {
   }
 }
 
-/** solo: playing, name not claimed yet. offline: same, and the broker did not answer. moving: leaving a solo room for the real one. */
-export type Role = 'host' | 'guest' | 'solo' | 'offline' | 'moving';
+/** solo: playing, name not claimed yet. offline: same, and the broker did not answer. moving: leaving a solo room for the real one.
+ * blocked: the room answered, but no route to it was found. */
+export type Role = 'host' | 'guest' | 'solo' | 'offline' | 'moving' | 'blocked';
 interface Local { connect: () => void; disconnect: () => void; reconnect: () => void; hosting: (v: Role) => void }
 type ClientEnd = End<ServerToClient & Local, ClientToServer>;
 
@@ -85,11 +86,17 @@ export class PeerSocket {
   on<E extends keyof (ServerToClient & Local)>(event: E, f: (ServerToClient & Local)[E]) { this.bus.on(event, f); return this; }
   emit: ClientEnd['emit'] = (e, ...a) => { this.end?.emit(e, ...a); };
 
+  /** latest news, for a page that was still loading when it came */
+  role: Role | null = null;
+  private say(role: Role) { this.role = role; this.bus.fire('hosting', [role]); }
+
   private get peerId() { return `midnight-apex-v1-${this.code}`; }
 
   private async run() {
-    const { Peer } = await import('peerjs');
-    const opts: PeerJSOption = { debug: 0 };
+    const { Peer, util } = await import('peerjs');
+    // Several STUN servers, so tabs on different networks can find a route even if one is blocked. The defaults include a TURN relay.
+    const { iceServers } = util.defaultConfig;
+    const opts: PeerJSOption = { debug: 0, config: { ...util.defaultConfig, iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun1.l.google.com:19302'] }, ...iceServers] } };
     if (import.meta.env.VITE_BROKER) { const u = new URL(import.meta.env.VITE_BROKER as string); Object.assign(opts, { host: u.hostname, port: Number(u.port), path: u.pathname, secure: u.protocol === 'https:', config: { iceServers: [] } }); }
     const open = (id: string) => new Promise<PeerType | 'taken' | 'unreachable'>((res) => {
       const p = new Peer(id, opts);
@@ -106,18 +113,18 @@ export class PeerSocket {
       const got = await open(this.peerId);
       if (got === 'unreachable') {
         misses++;
-        if (own ? misses === 1 : misses >= (this.everOnline ? 4 : 2)) { if (own) this.bus.fire('hosting', ['offline']); else own = this.openRoom('offline'); }
+        if (own ? misses === 1 : misses >= (this.everOnline ? 4 : 2)) { if (own) this.say('offline'); else own = this.openRoom('offline'); }
         await wait(own ? 5000 : 1500);
         continue;
       }
-      if (got !== 'taken') { if (own) this.bus.fire('hosting', ['host']); else own = this.openRoom('host'); this.accept(got, own.hub); return; }
+      if (got !== 'taken') { if (own) this.say('host'); else own = this.openRoom('host'); this.accept(got, own.hub); return; }
       misses = 0;
       if (own) {
         // Someone else opened this room while we were cut off. Finish the current race, then go to them.
         if (own.busy()) { await wait(2000); continue; }
         own.close(); own = null;
         this.down();
-        this.bus.fire('hosting', ['moving']);
+        this.say('moving');
       }
       if (!me || me.destroyed || me.disconnected) { me?.destroy(); const p = await open(`${this.peerId}-${newId()}`); me = typeof p === 'string' ? null : p; }
       if (me) await this.join(me);
@@ -131,7 +138,7 @@ export class PeerSocket {
     // forward everything the far side says to whoever subscribed here
     end.fire = (event, args) => this.bus.fire(event, args);
     this.connected = true;
-    this.bus.fire('hosting', [role]);
+    this.say(role);
     this.bus.fire('connect', []);
     if (this.everOnline) this.bus.fire('reconnect', []);
     this.everOnline = true;
@@ -143,13 +150,15 @@ export class PeerSocket {
   private join(me: PeerType) {
     return new Promise<void>((res) => {
       const conn = me.connect(this.peerId, { serialization: 'raw', reliable: true });
-      let done = false, watch: ReturnType<typeof setInterval> | undefined;
-      const finish = () => { if (done) return; done = true; clearTimeout(t); clearInterval(watch); me.off('error', finish); conn.close(); this.down(); res(); };
+      let done = false, opened = false, watch: ReturnType<typeof setInterval> | undefined;
+      const finish = () => { if (done) return; done = true; clearTimeout(t); clearInterval(watch); me.off('error', finish);
+        if (!opened && conn.peerConnection?.remoteDescription) this.say('blocked');
+        conn.close(); this.down(); res(); };
       const t = setTimeout(finish, ANSWER_MS);
       me.on('error', finish); // peer-unavailable: the name is still held, but nobody is there
       conn.on('close', finish); conn.on('error', finish);
       conn.on('open', () => {
-        clearTimeout(t);
+        clearTimeout(t); opened = true;
         const end: ClientEnd = new End(newId(), (f) => { if (conn.open) void conn.send(f); }, 'snap', () => conn.dataChannel?.bufferedAmount ?? 0);
         conn.on('data', (d) => end.receive(d));
         watch = setInterval(() => { if (++end.quiet > 6) finish(); }, 1000);

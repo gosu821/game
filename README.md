@@ -2,7 +2,9 @@
 
 Multiplayer street racing in the browser, for 2 to 16 people and as many bots as you like. Everyone joins from one URL. There is nothing to install on their side.
 
-A round goes: garage, short intro, three minutes of racing, slow-motion finish, rematch. Slipstream, drift and near-contact fill your nitro. Push a rival into the wall for a takedown.
+A round goes: garage, short intro, three minutes of racing, slow-motion finish, rematch. Slipstream, drift and near-contact fill your nitro. Push a rival into the wall for a takedown. Nitro needs a fifth of a tank to light, and once it runs dry you have to let go of the button before it lights again.
+
+The first person in a room is the host. Only the host can start a race, call a rematch or change the grid size. If they leave, or go quiet for a minute, the next person to have arrived takes over.
 
 ## Run it
 
@@ -47,7 +49,8 @@ npm run build:pages
 
 The site lands in `dist-pages/` and works from any folder, for example `https://user.github.io/racing/`. GitHub Pages cannot run a server, so the player who opens a room first runs the game server inside their browser tab, and everyone else connects to that tab over WebRTC.
 
-- A visitor without an invite link gets a private room of their own. Share the link or QR code from the garage.
+- One person picks **Create a room** and becomes the host. The others open the invite link, scan the QR code or type the room code.
+- Players do not need to be on the same network: the link or the room code is enough.
 - If the host closes the tab, another player takes over within a few seconds and the room returns to the garage.
 - Browsers find each other through the free public PeerJS service. If it is unreachable you can still race the bots. Players in a room can see each other's IP address, as with any direct connection.
 - Very strict office networks can block WebRTC. Use the Wi-Fi or Codespaces setup above in that case.
