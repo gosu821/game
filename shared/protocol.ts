@@ -1,4 +1,4 @@
-import type { Car } from './physics.ts';
+import { makeCar, type Burn, type Car } from './physics.ts';
 
 export const MAX_PLAYERS = 16;
 /** Snapshot every N sim ticks: 60 / 2 = 30 Hz */
@@ -72,12 +72,17 @@ export const QUICK_CHAT = ['Behind you.', 'Nice move!', 'That was on purpose.', 
 
 // ---------------------------------------------------------------- snapshots
 //
-// header: u32 tick, u8 phase, u8 cars, u8 queued, u8 overtime, u32 ackSeq, f32 clock, f32 timeScale
-// then per car: u8 id, u8 vehicle, u8 flags, i8 steer, f32 x F
+// header: u32 tick, u8 phase, u8 cars, u8 queued, u8 overtime + wire version, u32 ackSeq, f32 clock, f32 timeScale
+// then per car: u8 id, u8 vehicle, u8 flags, i8 steer, 6 bytes of driving state, f32 x F,
+// and four more f32 while it is off the ground
 
+/** Bump when the layout below changes. Two builds that disagree must not read each other's bytes. */
+export const WIRE = 2;
 const HEADER = 20;
-const F = 14;
-const CAR_BYTES = 4 + F * 4;
+const F = 13;
+const CAR_BYTES = 10 + F * 4;
+const AIR_BYTES = 17;
+const AIR = 64;
 
 export interface Snapshot {
   tick: number;
@@ -91,13 +96,15 @@ export interface Snapshot {
   cars: Car[];
 }
 
+const aloft = (c: Car) => c.h > 0 || c.air > 0;
+
 export function encodeSnapshot(s: Omit<Snapshot, 'ack' | 'queued'>): ArrayBuffer {
-  const buf = new ArrayBuffer(HEADER + s.cars.length * CAR_BYTES);
+  const buf = new ArrayBuffer(HEADER + s.cars.length * CAR_BYTES + s.cars.filter(aloft).length * AIR_BYTES);
   const d = new DataView(buf);
   d.setUint32(0, s.tick, true);
   d.setUint8(4, s.phase);
   d.setUint8(5, s.cars.length);
-  d.setUint8(7, s.overtime ? 1 : 0);
+  d.setUint8(7, (s.overtime ? 1 : 0) | (WIRE << 1));
   d.setFloat32(12, s.clock, true);
   d.setFloat32(16, s.timeScale, true);
   let o = HEADER;
@@ -105,11 +112,14 @@ export function encodeSnapshot(s: Omit<Snapshot, 'ack' | 'queued'>): ArrayBuffer
     d.setUint8(o, c.id);
     d.setUint8(o + 1, c.vehicle);
     const i = c.input;
-    d.setUint8(o + 2, (i.throttle > 0.5 ? 1 : 0) | (i.brake > 0.5 ? 2 : 0) | (i.nitro ? 4 : 0) | (i.drift ? 8 : 0) | (c.burning ? 16 : 0) | (c.spent ? 32 : 0));
+    d.setUint8(o + 2, (i.throttle > 0.5 ? 1 : 0) | (i.brake > 0.5 ? 2 : 0) | (i.nitro ? 4 : 0) | (i.drift ? 8 : 0) | (c.nHeld ? 16 : 0) | (c.dHeld ? 32 : 0) | (aloft(c) ? AIR : 0));
     d.setInt8(o + 3, Math.round(i.steer * 127));
-    const v = [c.x, c.z, c.yaw, c.vx, c.vz, c.yr, c.s, c.lat, c.dist, c.nitro, c.hp, c.wreck, c.ghost, c.boost];
-    for (let k = 0; k < F; k++) d.setFloat32(o + 4 + k * 4, v[k], true);
+    d.setUint8(o + 4, c.burn | ((c.drift + 1) << 3) | (c.spinDir > 0 ? 32 : 0));
+    d.setUint8(o + 5, c.burn0); d.setUint8(o + 6, c.nTap); d.setUint8(o + 7, c.dTap); d.setUint8(o + 8, c.spin); d.setUint8(o + 9, c.pick);
+    const v = [c.x, c.z, c.yaw, c.vx, c.vz, c.yr, c.s, c.lat, c.dist, c.nitro, c.hp, c.wreck, c.ghost];
+    for (let k = 0; k < F; k++) d.setFloat32(o + 10 + k * 4, v[k], true);
     o += CAR_BYTES;
+    if (aloft(c)) { [c.h, c.vh, c.air, c.airT].forEach((x, k) => d.setFloat32(o + k * 4, x, true)); d.setInt8(o + 16, c.roll); o += AIR_BYTES; }
   }
   return buf;
 }
@@ -123,25 +133,33 @@ export function personalise(buf: ArrayBuffer, ack: number, queued: number) {
   return out;
 }
 
+export const sameWire = (buf: ArrayBuffer) => buf.byteLength >= HEADER && new DataView(buf).getUint8(7) >> 1 === WIRE;
+
 export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
   const d = new DataView(buf);
   const n = d.getUint8(5);
   const cars: Car[] = [];
   let o = HEADER;
   for (let k = 0; k < n; k++) {
-    const f = (j: number) => d.getFloat32(o + 4 + j * 4, true);
-    const fl = d.getUint8(o + 2);
-    cars.push({
-      id: d.getUint8(o), vehicle: d.getUint8(o + 1),
-      x: f(0), z: f(1), yaw: f(2), vx: f(3), vz: f(4), yr: f(5), s: f(6), lat: f(7), dist: f(8),
-      nitro: f(9), hp: f(10), wreck: f(11), ghost: f(12), boost: f(13),
-      i: -1, draft: 0, burning: !!(fl & 16), spent: !!(fl & 32), hitBy: -1, hitT: 0,
+    const f = (j: number) => d.getFloat32(o + 10 + j * 4, true);
+    const fl = d.getUint8(o + 2), m = d.getUint8(o + 4);
+    const c = makeCar(d.getUint8(o), d.getUint8(o + 1));
+    Object.assign(c, {
+      x: f(0), z: f(1), yaw: f(2), vx: f(3), vz: f(4), yr: f(5), s: f(6), lat: f(7), dist: f(8), nitro: f(9), hp: f(10), wreck: f(11), ghost: f(12), i: -1,
+      burn: (m & 7) as Burn, drift: ((m >> 3) & 3) - 1, spinDir: m & 32 ? 1 : -1,
+      burn0: d.getUint8(o + 5), nTap: d.getUint8(o + 6), dTap: d.getUint8(o + 7), spin: d.getUint8(o + 8), pick: d.getUint8(o + 9),
+      nHeld: !!(fl & 16), dHeld: !!(fl & 32),
       input: { steer: d.getInt8(o + 3) / 127, throttle: fl & 1 ? 1 : 0, brake: fl & 2 ? 1 : 0, nitro: !!(fl & 4), drift: !!(fl & 8) },
     });
     o += CAR_BYTES;
+    if (fl & AIR) {
+      c.h = d.getFloat32(o, true); c.vh = d.getFloat32(o + 4, true); c.air = d.getFloat32(o + 8, true); c.airT = d.getFloat32(o + 12, true); c.roll = d.getInt8(o + 16);
+      o += AIR_BYTES;
+    }
+    cars.push(c);
   }
   return {
-    tick: d.getUint32(0, true), phase: d.getUint8(4), queued: d.getUint8(6), overtime: !!d.getUint8(7),
+    tick: d.getUint32(0, true), phase: d.getUint8(4), queued: d.getUint8(6), overtime: !!(d.getUint8(7) & 1),
     ack: d.getUint32(8, true), clock: d.getFloat32(12, true), timeScale: d.getFloat32(16, true), cars,
   };
 }

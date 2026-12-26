@@ -2,7 +2,7 @@
 
 Multiplayer street racing in the browser, for 2 to 16 people and as many bots as you like. Everyone joins from one URL. There is nothing to install on their side.
 
-A round goes: garage, short intro, three minutes of racing, slow-motion finish, rematch. Slipstream, drift and near-contact fill your nitro. Push a rival into the wall for a takedown. Nitro needs a fifth of a tank to light, and once it runs dry you have to let go of the button before it lights again.
+A round goes: garage, short intro, three minutes of racing, slow-motion finish, rematch. Drifts, 360s, jumps, slipstream and the bottles on the road fill your nitro. Knock rivals into the wall, or hit them with a shockwave.
 
 The first person in a room is the host. Only the host can start a race, call a rematch or change the grid size. If they leave, or go quiet for a minute, the next person to have arrived takes over.
 
@@ -64,14 +64,26 @@ If a company network blocks the website version, from most to least convenient:
 ## Controls
 
 | Action | Keyboard | Gamepad |
-| --- | --- | --- |
-| Drive | `W A S D` or arrows | Triggers and left stick |
-| Nitro | `Shift` | A |
-| Drift | `Space` | B or X |
-| Look back | `Q` | Bumper |
-| Camera | `C` | Y |
-| Chat, emotes | `Enter`, `1` to `6` | |
-| Menu | `Esc` | |
+|---|---|---|
+| Steer | `A` `D` or `←` `→` | Left stick |
+| Nitro | `Space` or `Shift` | A |
+| Drift, or brake when going straight | `S` or `↓` | B, X or left trigger |
+| 360 | `S` twice | the same, twice |
+| Look back / camera | `Q` / `C` | Bumper / Y |
+| Chat / emotes / menu | `Enter` / `1`–`6` / `Esc` | |
+
+The car accelerates by itself. Under Menu you can pick **Manual steering** or **Auto-steer** (follows the road; you pick the line and time the drifts and nitro).
+
+**Nitro grades**, by how you press:
+
+| Colour | How | Effect |
+|---|---|---|
+| Yellow | one press | mildest push, lasts longest |
+| Blue, perfect | press again while the bar is inside the marked slice | strong push |
+| Orange, double | press again outside the slice | strong push, burns faster |
+| Purple, shockwave | press twice quickly with a full bar | the strongest; touching a rival knocks them down |
+
+**Ramps**: orange ones jump, pink ones roll the car over. Both pay nitro on landing. Blue bottles refill part of the bar, purple ones all of it.
 
 Phones and tablets get on-screen buttons and accelerate by themselves.
 
@@ -80,6 +92,7 @@ Phones and tablets get on-screen buttons and accelerate by themselves.
 Switch at any time in the garage or the menu.
 
 - **Office Laptop Smooth**: direct rendering with all materials, wet reflections and car lights. Resolution scales down automatically if the frame rate drops.
+- **Balanced**: adds shadows, bloom and speed blur at a moderate resolution.
 - **Cinematic Ultra**: adds N8AO ambient occlusion, mipmap bloom, speed-based chromatic aberration and lens blur, vignette, film grain, light cones in the rain and denser particles.
 
 The first visit picks one based on the graphics card.

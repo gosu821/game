@@ -1,6 +1,6 @@
 import QRCode from 'qrcode';
 import { clamp } from '../../../shared/math.ts';
-import { NITRO_MIN, lapOf, type Car } from '../../../shared/physics.ts';
+import { Burn, NITRO_MIN, ZONE, lapOf, type Car } from '../../../shared/physics.ts';
 import { EMOTES, Phase, QUICK_CHAT, type ResultRow, type RoomInfo, type RosterEntry } from '../../../shared/protocol.ts';
 import { track } from '../../../shared/track.ts';
 import { PAINTS, VEHICLES } from '../../../shared/vehicles.ts';
@@ -14,7 +14,7 @@ const fmtLap = (s: number) => (s > 0 ? `${Math.floor(s / 60)}:${(s % 60).toFixed
 export interface UiHooks {
   look(): void; create(): void; enter(code: string): void; join(): void; start(): void; rematch(): void; garage(): void; leave(): void;
   grid(n: number): void; chat(t: string): void; emote(i: number): void;
-  quality(q: Quality): void; volume(v: number): void; hover(): void; click(): void;
+  quality(q: Quality): void; steering(auto: boolean): void; volume(v: number): void; hover(): void; click(): void;
 }
 
 export type Screen = 'boot' | 'title' | 'race' | 'results';
@@ -65,7 +65,7 @@ export class UI {
     for (const q of QUICK_CHAT) { const b = el('button', '', q); b.type = 'button'; b.onclick = () => { h.chat(q); this.chatOpen(false); }; $('quick').append(b); }
     EMOTES.forEach((e, i) => { const b = el('button', '', e); b.type = 'button'; b.onclick = () => { h.emote(i); this.chatOpen(false); }; $('quick').append(b); });
 
-    const keys: [string, string][] = [['W A S D', 'drive'], ['Shift', 'nitro'], ['Space', 'drift'], ['Q', 'look back'], ['C', 'camera'], ['Enter', 'chat'], ['1–6', 'emotes'], ['Esc', 'menu']];
+    const keys: [string, string][] = [['A D', 'steer'], ['Space', 'nitro'], ['Space Space', 'shockwave, full tank'], ['S', 'drift or brake'], ['S S', '360'], ['C', 'camera'], ['Q', 'look back'], ['Enter', 'chat'], ['1–6', 'emotes'], ['Esc', 'menu']];
     for (const [k, t] of keys.slice(0, 5)) { const s = el('span'); s.append(el('kbd', '', k), t); $('keys').append(s); }
     for (const [k, t] of keys) { const dt = el('dt'); dt.append(el('kbd', '', k)); $('help').append(dt, el('dd', '', t[0].toUpperCase() + t.slice(1))); }
   }
@@ -107,14 +107,20 @@ export class UI {
   private buildOptions() {
     document.querySelectorAll<HTMLElement>('[data-opts]').forEach((box) => {
       const seg = el('div', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Graphics quality');
-      for (const [q, label] of [['smooth', 'Office Laptop Smooth'], ['ultra', 'Cinematic Ultra']] as const) {
+      for (const [q, label] of [['smooth', 'Office Laptop Smooth'], ['balanced', 'Balanced'], ['ultra', 'Cinematic Ultra']] as const) {
         const b = el('button', '', label); b.dataset.q = q; b.onclick = () => { this.h.click(); this.h.quality(q); }; seg.append(b);
+      }
+      const st = el('div', 'seg'); st.setAttribute('role', 'group'); st.setAttribute('aria-label', 'Steering');
+      for (const [m, label] of [['manual', 'Manual steering'], ['auto', 'Auto-steer']] as const) {
+        const b = el('button', '', label); b.dataset.steer = m; b.title = m === 'auto' ? 'The car follows the road. Left and right pick your line; you time the drifts and nitro.' : 'You steer everything yourself.';
+        b.onclick = () => { this.h.click(); this.h.steering(m === 'auto'); }; st.append(b);
       }
       const l = el('label', 'vol', 'Volume'), r = el('input'); r.type = 'range'; r.min = '0'; r.max = '1'; r.step = '0.05'; r.value = localStorage.getItem('apex.volume') ?? '0.7';
       r.oninput = () => { this.h.volume(Number(r.value)); document.querySelectorAll<HTMLInputElement>('.vol input').forEach((o) => (o.value = r.value)); };
-      l.append(r); box.append(seg, l);
+      l.append(r); box.append(seg, st, l);
     });
   }
+  setSteering(auto: boolean) { document.querySelectorAll<HTMLElement>('[data-steer]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.steer === 'auto') === auto))); }
   setQuality(q: Quality) { document.querySelectorAll<HTMLElement>('[data-q]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.q === q))); }
 
   /** whether friends can get in yet; only the static site has to ask */
@@ -223,6 +229,7 @@ export class UI {
     $('clock').classList.toggle('hot', overtime && phase === Phase.Race);
     const mine = order.find((c) => c.id === me);
     $('lap').textContent = mine && phase === Phase.Race ? `Lap ${lapOf(mine.dist)}` : '';
+    if (mine) { ($('rank').firstElementChild as HTMLElement).textContent = String(order.indexOf(mine) + 1); ($('rank').lastElementChild as HTMLElement).textContent = `/${order.length}`; }
     const lead = order[0], live = new Set<number>();
     // short screens show six rows: the top of the field, and always you
     const myRank = mine ? order.indexOf(mine) : -1, cut = myRank > 5 ? 5 : 6;
@@ -258,20 +265,37 @@ export class UI {
     for (const [id, d] of this.dots) if (!live.has(id)) { d.remove(); this.dots.delete(id); }
   }
 
+  /** A stunt call: what it was, its colour, and the nitro it earned. */
+  stunt(text: string, cls: 'perfect' | 'double' | 'shock' | 'air' | 'kill', gain = 0) {
+    const li = el('li', cls); li.append(el('b', '', text));
+    if (gain >= 1) li.append(el('span', '', `+${Math.round(gain)} nitro`));
+    const f = $('stunts'); f.prepend(li); while (f.children.length > 3) f.lastElementChild!.remove();
+    setTimeout(() => li.remove(), 1700);
+  }
+  /** Running total while a slide is held. */
+  sliding(t: number, gain: number) {
+    const e = $('slide'); e.classList.toggle('on', t > 0.35);
+    if (t > 0) (e.firstElementChild as HTMLElement).textContent = `+${Math.max(0, Math.round(gain))}`;
+  }
+
   dash(c: Car, speed: number) {
     const G = [0, 17, 30, 44, 59, 75, 200], v = Math.abs(speed);
     let g = 1; while (g < 6 && v > G[g]) g++;
     const rev = clamp((v - G[g - 1] * 0.7) / (Math.min(G[g], 100) - G[g - 1] * 0.7), 0.08, 1);
     ($('speed').firstElementChild as HTMLElement).textContent = String(Math.round(v * 3.6));
-    $('gear').textContent = speed < -1 ? 'R' : String(g);
     this.revPath.setAttribute('stroke-dashoffset', String(this.revLen * (1 - rev)));
     this.revPath.setAttribute('stroke', rev > 0.92 ? '#ff4a2e' : '#f1ede4');
     $('nitro').style.transform = `scaleX(${c.nitro / 100})`;
-    $('nitro').classList.toggle('low', !c.burning && c.nitro < NITRO_MIN);
+    $('nitro').classList.toggle('low', !c.burn && c.nitro < NITRO_MIN);
+    $('nitro').classList.toggle('full', !c.burn && c.nitro >= 99.5);
+    // While steady nitro burns, the slice where a second press is perfect
+    const z = $('zone'), q = c.burn0 > 0 ? c.nitro / c.burn0 : 0;
+    z.style.right = `${ZONE[1] * c.burn0}%`; z.style.width = `${(ZONE[0] - ZONE[1]) * c.burn0}%`;
+    z.className = c.burn === Burn.Steady && q > ZONE[1] ? (q <= ZONE[0] ? 'on now' : 'on') : '';
     $('hull').style.transform = `scaleX(${clamp(c.hp / 100, 0, 1)})`;
     $('hull').parentElement!.classList.toggle('low', c.hp < 35);
-    $('dash').classList.toggle('burning', c.burning);
-    $('state').textContent = c.wreck > 0 ? 'Rebuilding' : c.burning ? 'Nitro' : c.spent ? 'Nitro empty: let go, then press again' : c.boost > 0 ? 'Boost pad' : c.draft > 0.2 ? 'Slipstream' : c.input.drift && v > 14 ? 'Drift charge' : c.ghost > 0 ? 'No contact' : '';
+    $('dash').dataset.burn = String(c.burn);
+    $('state').textContent = c.wreck > 0 ? 'Rebuilding' : c.burn ? ['', 'Nitro', 'Perfect nitro', 'Double nitro', 'Shockwave'][c.burn] : c.draft > 0.2 ? 'Slipstream' : c.ghost > 0 ? 'No contact' : c.nitro >= 99.5 ? 'Full: double-tap for a shockwave' : '';
     const f = track.samples[c.i];
     $('wrongway').classList.toggle('on', c.wreck <= 0 && c.vx * f.tx + c.vz * f.tz < -6);
   }

@@ -295,7 +295,7 @@ export class CarFactory {
   private trim: THREE.MeshStandardMaterial;
   private glass: THREE.MeshStandardMaterial;
 
-  constructor(private tex: Textures, max = 20) {
+  constructor(private tex: Textures, private env: THREE.Texture, max = 20) {
     const w = wheelGeometry();
     this.tyres = new THREE.InstancedMesh(w.tyre, new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.82 }), max * 4);
     this.rims = new THREE.InstancedMesh(w.rim, new THREE.MeshStandardMaterial({ color: 0x8d9096, roughness: 0.28, metalness: 1, side: THREE.DoubleSide }), max * 4);
@@ -303,7 +303,7 @@ export class CarFactory {
     for (const m of [this.tyres, this.rims, this.discs]) { m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); }
     this.tyres.castShadow = true;
     this.trim = new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.5, metalness: 0.25, side: THREE.DoubleSide });
-    this.glass = new THREE.MeshStandardMaterial({ color: 0x050608, roughness: 0.05, metalness: 0.35, envMapIntensity: 1.3 });
+    this.glass = new THREE.MeshStandardMaterial({ color: 0x050608, roughness: 0.05, metalness: 0.35, envMap: env, envMapIntensity: 1.3 });
   }
 
   beginWheels() { this.wheelCount = 0; }
@@ -372,7 +372,7 @@ export class CarFactory {
     const group = new THREE.Group();
     const uTrack = new THREE.Vector4(0, 0, 0, 10), uTan = new THREE.Vector2(0, 1), dmg = { value: 0 };
     const pos = { value: group.position };
-    const body = new THREE.MeshPhysicalMaterial({ metalness: 0.35, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.035, envMapIntensity: 1 });
+    const body = new THREE.MeshPhysicalMaterial({ metalness: 0.45, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.02, envMap: this.env, envMapIntensity: 1.25 });
     const glass = this.glass.clone(), trim = this.trim.clone();
     for (const m of [body, glass, trim]) m.userData.pos = pos;
     this.light(body, uTrack, uTan, dmg, 1, 'paint');
@@ -393,7 +393,7 @@ export class CarFactory {
         const hex = PAINTS[clamp(h, 0, PAINTS.length - 1)].hex;
         body.color.setHex(hex);
         const dark = hex === 0x30343a;
-        body.metalness = dark ? 0.75 : 0.3; body.roughness = dark ? 0.3 : 0.4;
+        body.metalness = dark ? 0.8 : 0.5; body.roughness = dark ? 0.26 : 0.3;
       },
       setVehicle: (v) => {
         const g = this.geos[clamp(v, 0, VEHICLES.length - 1)];

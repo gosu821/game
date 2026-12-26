@@ -1,8 +1,8 @@
 import './ui/style.css';
 import * as THREE from 'three';
 import { clamp } from '../../shared/math.ts';
-import { byDistance, speedOf, type Car } from '../../shared/physics.ts';
-import { Phase, type Feed, type ResultRow, type RoomInfo, type RosterEntry } from '../../shared/protocol.ts';
+import { Burn, byDistance, speedOf, type Car } from '../../shared/physics.ts';
+import { Phase, sameWire, type Feed, type ResultRow, type RoomInfo, type RosterEntry } from '../../shared/protocol.ts';
 import { track, type TrackSample } from '../../shared/track.ts';
 import { Sound, type EngineState } from './audio.ts';
 import { CameraRig } from './camera.ts';
@@ -10,6 +10,7 @@ import { HiggsfieldCinematicManager } from './cinematic/HiggsfieldCinematicManag
 import { Controls } from './input.ts';
 import { Net, STATIC } from './net.ts';
 import type { Role } from './p2p.ts';
+import { BURN_TINT, Bottles, Jets, Shocks, Skids, SpeedLines, buildRamps } from './render/arcade.ts';
 import { CarFactory, type CarView } from './render/car.ts';
 import { buildCity } from './render/city.ts';
 import { CAR_LIGHTS, shared } from './render/lighting.ts';
@@ -47,6 +48,7 @@ class Glows {
   end() { this.mesh.count = this.n; this.mesh.instanceMatrix.needsUpdate = true; this.mesh.instanceColor!.needsUpdate = true; }
 }
 const _s = new THREE.Vector3(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _m = new THREE.Matrix4();
+const WHITE = new THREE.Color(1, 1, 1), TAIL = new THREE.Color(1, 0.05, 0.03);
 
 async function main() {
   const sound = new Sound();
@@ -76,9 +78,11 @@ async function main() {
     chat: (t) => net.sock.emit('chat', t),
     emote: (i) => net.sock.emit('emote', i),
     quality: (q) => setQuality(q, true),
+    steering: (auto) => { controls.auto = auto; localStorage.setItem('apex.steer', auto ? 'auto' : 'manual'); ui.setSteering(auto); },
     volume: (v) => { sound.setVolume(v); cine.volume = v; },
     hover: () => sound.hover(), click: () => { sound.unlock(); sound.click(); },
   });
+  ui.setSteering(controls.auto);
   ui.entry = STATIC && !net.invited;
   await document.fonts.load('italic 800 40px "Saira Variable"').catch(() => {});
 
@@ -90,10 +94,13 @@ async function main() {
   const side = buildTrackside(stage.tex);
   const city = buildCity(stage.tex);
   const fx = new Effects();
-  const factory = new CarFactory(stage.tex);
+  const factory = new CarFactory(stage.tex, stage.carEnv);
   const glows = new Glows(420, camera);
-  scene.add(side.group, city.group, fx.group, factory.tyres, factory.rims, factory.discs, glows.mesh);
-  stage.ultraOnly.push(...side.ultraOnly, ...city.ultraOnly);
+  const bottles = new Bottles(), jets = new Jets(160), shocks = new Shocks(), skids = new Skids(), lines = new SpeedLines();
+  scene.add(side.group, city.group, fx.group, factory.tyres, factory.rims, factory.discs, glows.mesh, buildRamps(), bottles.group, jets.mesh, shocks.group, skids.mesh, lines.mesh);
+  stage.ultraOnly.push(...side.ultraOnly);
+  // Scenery never moves: work its matrices out once.
+  for (const g of [side.group, city.group]) { g.updateMatrixWorld(true); g.matrixWorldAutoUpdate = false; }
   const rig = new CameraRig(camera);
   const cine = new HiggsfieldCinematicManager(city.screens);
   cine.volume = sound.volume;
@@ -131,13 +138,16 @@ async function main() {
 
   function setQuality(q: Quality, save = false) {
     if (save) localStorage.setItem('apex.quality', q);
-    fx.density = q === 'ultra' ? 1 : 0.4;
-    fx.motes.visible = q === 'ultra';
+    fx.density = { ultra: 1, balanced: 0.75, smooth: 0.45 }[q];
+    fx.motes.visible = q !== 'smooth';
     stage.setQuality(q);
     ui.setQuality(q);
   }
   ui.boot('Warming the tyres'); await nextFrame();
-  setQuality((localStorage.getItem('apex.quality') as Quality | null) ?? Stage.detect(stage.renderer));
+  const picked = localStorage.getItem('apex.quality') as Quality | null;
+  setQuality(picked && ['smooth', 'balanced', 'ultra'].includes(picked) ? picked : Stage.detect(stage.renderer));
+  // A tier the player picked is theirs to keep; one we guessed may be wrong.
+  stage.onStruggle = (next) => { if (localStorage.getItem('apex.quality')) return; setQuality(next); ui.toast('Graphics lowered to keep the race smooth. Change it in the menu.', 3500); };
 
   // ------------------------------------------------------------ network events
   let phase = Phase.Lobby;
@@ -172,7 +182,10 @@ async function main() {
     room = r; roster = new Map(r.roster.map((x) => [x.id, x])); refresh();
     if (warnHost && r.joined + r.watching > 1) { warnHost = false; ui.toast('This room runs in your tab. Keep it open while the others play.', 7000); }
   });
-  net.sock.on('snap', (b) => { sim.receive(b); if (sim.phase !== phase) onPhase(sim.phase, phase); });
+  let stale = false;
+  net.sock.on('snap', (b) => {
+    if (!sameWire(b)) { if (!stale) { stale = true; ui.toast('This room runs a different version of the game. Everyone: refresh the page.', 60000); } return; }
+    sim.receive(b); if (sim.phase !== phase) onPhase(sim.phase, phase); });
   net.sock.on('results', (r) => { results = r; ui.results(r, me()); });
   net.sock.on('chat', (m) => { ui.chatLine(m.name, m.text); if (m.id !== me()) sound.message(); });
   net.sock.on('emote', (m) => { if (m.id === me()) ui.toast(['👋', '😂', '🔥', '😱', '🐢', '🏁'][m.e], 1200); else ui.emote(m.id, m.e); });
@@ -189,8 +202,8 @@ async function main() {
         sound.explode([x, y, z]);
         rig.shake(f.who === me() ? 1 : clamp(1 - camera.position.distanceTo(_v.set(x, y, z)) / 70, 0, 0.8));
         if (f.k === 'takedown') {
-          ui.feed([{ b: nameOf(f.by) }, ' took down ', { b: f.who === me() ? 'you' : nameOf(f.who) }], f.by === me() ? 'mine' : 'kill');
-          if (f.by === me()) { ui.big('Takedown', true); sound.takedown(); rig.fovKick(12); }
+          ui.feed([{ b: nameOf(f.by) }, ' knocked down ', { b: f.who === me() ? 'you' : nameOf(f.who) }], f.by === me() ? 'mine' : 'kill');
+          if (f.by === me()) { ui.stunt('Knockdown', 'kill'); sound.takedown(); rig.fovKick(12); }
         } else ui.feed([{ b: nameOf(f.who) }, ' hit the wall']);
         break;
       }
@@ -263,11 +276,35 @@ async function main() {
       sound.impact(k / 14, [x, p.pos.y, z]);
       if (a.id === me() || b.id === me()) rig.shake(clamp(k / 13, 0.12, 0.8));
     },
-    pad(c) { if (c.id === me()) { sound.boost(); rig.fovKick(14); rig.shake(0.2); } },
+    nitro(c) {
+      const p = sim.pose(c.id); if (!p) return;
+      const mine = c.id === me();
+      if (c.burn === Burn.Shock) { shocks.ring(p.pos.x, p.pos.y, p.pos.z, BURN_TINT[Burn.Shock]); sound.shockwave([p.pos.x, p.pos.y, p.pos.z]); }
+      if (!mine) return;
+      const [kick, shake] = [[0, 0], [6, 0.18], [13, 0.28], [9, 0.24], [22, 0.6]][c.burn];
+      rig.fovKick(kick); rig.shake(shake);
+      if (c.burn === Burn.Steady) sound.whoosh(); else if (c.burn !== Burn.Shock) sound.boost();
+      if (c.burn === Burn.Perfect) { ui.stunt('Perfect nitro', 'perfect'); sound.chime(2); }
+      else if (c.burn === Burn.Double) ui.stunt('Double nitro', 'double');
+      else if (c.burn === Burn.Shock) ui.stunt('Shockwave', 'shock');
+    },
+    bottle(c, b) { if (c.id !== me()) return; bottles.take(b); sound.bottle(b.full); ui.stunt(b.full ? 'Full tank' : 'Nitro bottle', b.full ? 'shock' : 'perfect', b.full ? 0 : 30); rig.fovKick(3); },
+    launch(c) { if (c.id === me()) { sound.launch(); rig.shake(0.16); } },
+    land(c, air, roll, gain) {
+      const p = sim.pose(c.id); if (!p) return;
+      for (let i = 0; i < 10; i++) fx.tyreSmoke(p.pos.x + (Math.random() - 0.5) * 2, p.pos.y, p.pos.z + (Math.random() - 0.5) * 3, c.vx, c.vz, 1);
+      fx.scrape(p.pos.x, p.pos.y + 0.1, p.pos.z, c.vx * 0.8, c.vz * 0.8, 0, 0, 14, 0.9);
+      sound.impact(0.35, [p.pos.x, p.pos.y, p.pos.z]);
+      if (c.id !== me()) return;
+      rig.shake(0.38);
+      ui.stunt(roll ? (Math.abs(roll) > 1 ? 'Double barrel roll' : 'Barrel roll') : `${air.toFixed(1)} s airtime`, 'air', gain); sound.chime(roll ? 2 : 1);
+    },
+    spun(c, gain) { if (c.id === me()) { ui.stunt('360°', 'air', gain); sound.chime(2); } },
   };
 
   // ------------------------------------------------------------ frame
-  let last = performance.now(), fpsAcc = 0, fpsN = 0, fps = 60, hudT = 0, burnWas = false;
+  let last = performance.now(), fpsAcc = 0, fpsN = 0, fps = 60, hudT = 0;
+  const slide = { t: 0, from: 0 };
   let shown: Car[] = [];
   const tick = () => {
     const now = performance.now();
@@ -279,7 +316,7 @@ async function main() {
   };
 
   function frame(dt: number) {
-    controls.update(dt);
+    controls.update(dt, sim.car(me()));
     const active = phase === Phase.Race && !ui.chatIsOpen && !ui.menuOpen;
     const inp = active ? controls.state : { steer: 0, throttle: ui.chatIsOpen || ui.menuOpen ? 1 : 0, brake: 0, nitro: false, drift: false };
     net.sendInputs(sim.update(dt, inp));
@@ -302,10 +339,10 @@ async function main() {
     // --- cars
     const live = new Set<number>();
     const lights: { d: number; x: number; y: number; z: number; fx: number; fz: number; tail: number; head: number; nitro: number }[] = [];
-    factory.beginWheels(); glows.begin();
+    factory.beginWheels(); glows.begin(); jets.begin(); shocks.begin();
     let blobs = 0, beams = 0;
     const engines: EngineState[] = [];
-    const drawCar = (view: CarView, pos: THREE.Vector3, yaw: number, o: { brake: boolean; nitro: boolean; steer: number; wheel: number; wreck: boolean; me: boolean }) => {
+    const drawCar = (view: CarView, pos: THREE.Vector3, yaw: number, o: { brake: boolean; burn: Burn; steer: number; wheel: number; wreck: boolean; me: boolean; h: number; trail: number }) => {
       view.group.updateMatrixWorld();
       const mw = view.group.matrixWorld, sh = view.geo.shape;
       view.geo.wheels.forEach(([x, y, z], i) => factory.addWheel(mw, x, y, z, sh.wheelR, i < 2 ? o.steer : 0, o.wheel));
@@ -327,17 +364,26 @@ async function main() {
           const rear = clamp(-((camera.position.x - _v.x) * fxx + (camera.position.z - _v.z) * fzz) / Math.max(d, 1), 0, 1);
           if (rear > 0.05) { const k = rear * (o.brake ? 1.1 : 0.32); glows.add(_v.x, _v.y, _v.z, o.brake ? 1.7 : 0.9, k, k * 0.07, k * 0.03); }
         }
-        if (o.nitro) for (const e of view.geo.exhausts) {
-          _v.set(e[0], e[1], e[2]).applyMatrix4(mw);
-          glows.add(_v.x, _v.y, _v.z, 1.5 + Math.random() * 0.5, 0.35, 0.65, 1.6);
+        if (o.burn) {
+          const tint = BURN_TINT[o.burn], len = [0, 1.1, 1.7, 1.4, 2.3][o.burn] * (o.me ? 0.8 : 1.3);
+          for (const e of view.geo.exhausts) {
+            _v.set(e[0], e[1], e[2]).applyMatrix4(mw);
+            const f = 0.85 + Math.random() * 0.3;
+            jets.add(_v, view.group.quaternion, 0.14, len * f, tint, 3.4, 1);
+            jets.add(_v, view.group.quaternion, 0.06, len * 0.5 * f, WHITE, 3, 1);
+            glows.add(_v.x, _v.y, _v.z, 1.5 + o.burn * 0.3 + Math.random() * 0.4, tint.r * 1.3, tint.g * 1.3, tint.b * 1.3);
+          }
+          if (o.burn === Burn.Shock) shocks.shell(pos, view.group.quaternion);
         }
+        // tail lights smear into ribbons at speed
+        if (o.trail > 0.02 && d < 130) for (const s of [-1, 1]) { _v.set(s * sh.wid * 0.36, 0.78, -L - 0.05).applyMatrix4(mw); jets.add(_v, view.group.quaternion, 0.045, o.me ? o.trail * 2.2 : o.trail * 6, TAIL, o.trail * (o.me ? 0.9 : 1.5), 0); }
       }
-      lights.push({ d: o.me ? -1 : d, x: pos.x, y: pos.y, z: pos.z, fx: fxx, fz: fzz, tail, head: o.wreck ? 0 : 1, nitro: o.nitro ? 0.8 + Math.random() * 0.4 : 0 });
-      if (blobs < 20 && !o.wreck) { _m.makeRotationFromEuler(new THREE.Euler(0, yaw, 0)).setPosition(pos.x, pos.y + 0.03, pos.z); blob.setMatrixAt(blobs++, _m); }
+      lights.push({ d: o.me ? -1 : d, x: pos.x, y: pos.y, z: pos.z, fx: fxx, fz: fzz, tail, head: o.wreck ? 0 : 1, nitro: o.burn ? o.burn + 0.65 + Math.random() * 0.3 : 0 });
+      if (blobs < 20 && !o.wreck && o.h < 7) { _m.makeRotationFromEuler(new THREE.Euler(0, yaw, 0)).scale(_s.setScalar(Math.max(0.25, 1 - o.h * 0.13))).setPosition(pos.x, pos.y - o.h + 0.03, pos.z); blob.setMatrixAt(blobs++, _m); }
     };
 
     showView.group.visible = screen === 'title';
-    if (screen === 'title') drawCar(showView, showView.group.position, showYaw, { brake: false, nitro: false, steer: 0.38, wheel: 0, wreck: false, me: true });
+    if (screen === 'title') drawCar(showView, showView.group.position, showYaw, { brake: false, burn: Burn.Off, steer: 0.38, wheel: 0, wreck: false, me: true, h: 0, trail: 0 });
 
     for (const p of sim.poses.values()) {
       const c = p.car, r = roster.get(c.id);
@@ -354,12 +400,13 @@ async function main() {
       const hood = isMe && rig.view === 'hood' && phase === Phase.Race && c.wreck <= 0;
       v.group.visible = !hood;
       if (hood) lights.push({ d: -1, x: p.pos.x, y: p.pos.y, z: p.pos.z, fx: Math.sin(p.yaw), fz: Math.cos(p.yaw), tail: 0.7, head: 1, nitro: 0 });
-      else drawCar(v, p.pos, p.yaw, { brake: c.input.brake > 0.5, nitro: c.burning, steer: p.steer, wheel: p.wheel, wreck: c.wreck > 0, me: isMe });
+      else drawCar(v, p.pos, p.yaw, { brake: c.input.brake > 0.5 || (c.input.drift && !c.drift && !c.spin && c.burn === Burn.Off), burn: c.burn, steer: p.steer, wheel: p.wheel, wreck: c.wreck > 0, me: isMe, h: p.h, trail: clamp((p.speed - 62) / 45, 0, 1) });
       trail(p, vdt, v);
-      engines.push({ id: c.id, vehicle: c.vehicle, pos: p.pos, speed: p.speed, throttle: c.input.throttle > 0.5 || c.burning, slip: p.slip, nitro: c.burning, wreck: c.wreck > 0, me: isMe });
+      engines.push({ id: c.id, vehicle: c.vehicle, pos: p.pos, speed: p.speed, throttle: c.input.throttle > 0.5 || c.burn > 0, slip: c.air > 0 ? 0 : p.slip, nitro: c.burn, wreck: c.wreck > 0, me: isMe });
     }
     for (const [id, v] of views) if (!live.has(id)) { scene.remove(v.group); v.dispose(); views.delete(id); }
-    factory.endWheels();
+    factory.endWheels(); jets.end(); shocks.end();
+    bottles.update(vdt, camera.position, (...a) => glows.add(...a));
     blob.count = blobs; blob.instanceMatrix.needsUpdate = true;
     beam.count = beams; beam.instanceMatrix.needsUpdate = true;
 
@@ -384,16 +431,16 @@ async function main() {
     // --- atmosphere, lens
     const camS = track.project(camera.position.x, camera.position.z, mine && screen === 'race' ? mine.car.i : -1);
     const tun = track.tunnelAmount(camS.s);
+    for (const n of city.near) n.object.visible = n.at.distanceToSquared(camera.position) < n.range * n.range;
     fx.setRain(rig.velocity, 1 - smoothGate(tun));
     fx.flush();
     const v = mine && screen === 'race' ? clamp(Math.abs(mine.speed) / 95, 0, 1.15) : 0;
-    const burning = !!mine?.car.burning;
-    if (burning && !burnWas && screen === 'race') { rig.shake(0.22); rig.fovKick(6); sound.whoosh(); }
-    burnWas = burning;
-    stage.lensState(slow ? 0.02 : v * v * 0.1 + (burning ? 0.07 : 0), 0.010 + v * 0.008 + rig.trauma * 0.05 + (burning ? 0.012 : 0));
+    const burn = screen === 'race' ? mine?.car.burn ?? Burn.Off : Burn.Off, heat = [0, 0.4, 0.75, 0.55, 1][burn];
+    stage.lensState(slow ? 0.02 : v * v * 0.075 + heat * 0.085, 0.006 + v * 0.005 + rig.trauma * 0.04 + heat * 0.012);
+    lines.set(phase === Phase.Race && mine && mine.car.wreck <= 0 ? clamp((v - 0.72) * 0.7, 0, 0.25) + heat * 0.75 : 0, burn ? BURN_TINT[burn] : WHITE);
     const focus = screen === 'title' ? showView.group.position : mine?.pos ?? camera.position;
     stage.followShadows(focus.x, focus.y, focus.z);
-    stage.key.intensity = 0.9 * (1 - tun * 0.9);
+    stage.key.intensity = 1.5 * (1 - tun * 0.9);
 
     // --- countdown
     if (phase === Phase.Countdown) {
@@ -408,7 +455,13 @@ async function main() {
     // --- HUD
     tags();
     hudT -= dt;
-    if (mine && screen === 'race') ui.dash(mine.car, mine.speed);
+    if (mine && screen === 'race') {
+      ui.dash(mine.car, mine.speed);
+      // a slide pays out when it ends
+      const sliding = mine.car.drift !== 0;
+      if (sliding) { if (slide.t === 0) slide.from = mine.car.nitro; slide.t += dt; ui.sliding(slide.t, mine.car.nitro - slide.from); }
+      else if (slide.t > 0) { if (slide.t > 0.7) ui.stunt(slide.t > 2 ? 'Long drift' : 'Drift', 'perfect', mine.car.nitro - slide.from); slide.t = 0; ui.sliding(0, 0); }
+    }
     if (hudT <= 0) {
       hudT = 0.1;
       shown = [...sim.world.cars].sort(byDistance);
@@ -429,13 +482,15 @@ async function main() {
     if (p.pos.distanceToSquared(camera.position) > 160 * 160) return;
     let d = (debt.get(c.id) ?? 0) + dt * 60;
     const wet = 1 - track.tunnelAmount(p.frame.s);
-    const mw = v.group.matrixWorld, w = v.geo.wheels;
+    const mw = v.group.matrixWorld, w = v.geo.wheels, ground = c.air === 0;
+    const marking = ground && (c.drift !== 0 || c.spin > 0) && Math.abs(p.speed) > 12;
+    for (const k of [2, 3]) skids.mark(c.id * 4 + k, marking ? _w.set(w[k][0], 0, w[k][2]).applyMatrix4(mw) : null);
     while (d >= 1) {
       d -= 1;
       const sp = Math.abs(p.speed);
-      if (sp > 16) for (const k of [2, 3]) if (Math.random() < clamp(sp / 80, 0.15, 0.9) * 0.8 * wet) { _v.set(w[k][0], 0, w[k][2] - 0.35).applyMatrix4(mw); fx.spray(_v.x, _v.y, _v.z, c.vx, c.vz, sp, wet); }
-      if (Math.abs(p.slip) > 0.16 && sp > 10) for (const k of [2, 3]) if (Math.random() < 0.55) { _v.set(w[k][0], 0, w[k][2]).applyMatrix4(mw); fx.tyreSmoke(_v.x, _v.y, _v.z, c.vx, c.vz, clamp(Math.abs(p.slip) * 2, 0.3, 1.2)); }
-      if (c.burning) for (const e of v.geo.exhausts) { _v.set(e[0], e[1], e[2]).applyMatrix4(mw); fx.flame(_v.x, _v.y, _v.z, c.vx, c.vz, -Math.sin(p.yaw), -Math.cos(p.yaw)); }
+      if (ground && sp > 16) for (const k of [2, 3]) if (Math.random() < clamp(sp / 80, 0.15, 0.9) * 0.8 * wet) { _v.set(w[k][0], 0, w[k][2] - 0.35).applyMatrix4(mw); fx.spray(_v.x, _v.y, _v.z, c.vx, c.vz, sp, wet); }
+      if (ground && (Math.abs(p.slip) > 0.16 || c.spin > 0) && sp > 10) for (const k of [2, 3]) if (Math.random() < 0.8) { _v.set(w[k][0], 0, w[k][2]).applyMatrix4(mw); fx.tyreSmoke(_v.x, _v.y, _v.z, c.vx, c.vz, clamp(Math.abs(p.slip) * 2.4, 0.4, 1.3)); if (c.drift && Math.random() < 0.3) fx.driftSpark(_v.x, _v.y, _v.z, c.vx, c.vz); }
+      if (c.burn) for (const e of v.geo.exhausts) { _v.set(e[0], e[1], e[2]).applyMatrix4(mw); fx.flame(_v.x, _v.y, _v.z, c.vx, c.vz, -Math.sin(p.yaw), -Math.cos(p.yaw), BURN_TINT[c.burn]); }
       if (c.hp < 45 && Math.random() < 0.25) { _v.set(0, 0.8, 1.3).applyMatrix4(mw); fx.tyreSmoke(_v.x, _v.y, _v.z, c.vx * 3, c.vz * 3, 0.9); }
     }
     debt.set(c.id, d);
@@ -457,11 +512,16 @@ async function main() {
   }
 
   // Compile everything behind the loading screen so the first corner does not hitch.
+  // A ghosted car is a different shader: build that one too, or the first respawn would.
   rig.showcase(showView.group.position, showYaw, 0.001, innerWidth < 861);
+  showView.setGhost(true);
+  await stage.renderer.compileAsync(scene, camera).catch(() => {});
+  frame(0.001);
+  showView.setGhost(false);
   frame(0.001);
   ui.screen('title');
   stage.renderer.setAnimationLoop(tick);
-  if (debug) Object.assign(window, { apex: { stage, sim, rig, ui, net, fx, side, city, frame, shared, track, cine, setQuality, THREE, setLoop: (on: boolean) => stage.renderer.setAnimationLoop(on ? tick : null) } });
+  if (debug) Object.assign(window, { apex: { stage, sim, rig, ui, net, controls, fx, side, city, frame, shared, track, cine, setQuality, THREE, setLoop: (on: boolean) => stage.renderer.setAnimationLoop(on ? tick : null) } });
 }
 
 

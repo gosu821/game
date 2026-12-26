@@ -30,8 +30,9 @@ export class Particles {
       uniforms: { uTime: shared.uTime },
       defines: spark ? { SPARK: 1 } : {},
       vertexShader: /* glsl */ `
-        attribute vec4 aP, aV, aC, aM; uniform float uTime; varying vec2 vU; varying vec4 vC; varying vec3 vW; varying float vK;
+        attribute vec4 aP, aV, aC, aM; uniform float uTime; varying vec2 vU; varying vec4 vC; varying vec3 vW; varying float vK, vH;
         void main() {
+          vH = 1.0;
           float t = uTime - aP.w, k = t / aV.w;
           vU = position.xy; vK = k;
           if (k < 0.0 || k > 1.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
@@ -49,13 +50,15 @@ export class Particles {
             vC = vec4(aC.rgb * (1.0 - k * k), aC.a);
           #else
             float an = aP.x * 13.0 + t * 0.5, s = sin(an), co = cos(an);
-            c.xy += mat2(co, s, -s, co) * position.xy * sz;
+            vec2 off = mat2(co, s, -s, co) * position.xy * sz;
+            c.xy += off;
+            vH = p.y + off.x * viewMatrix[1][0] + off.y * viewMatrix[1][1] - aP.y + 0.12; // height over the road, to fade out before cutting into it
             vC = vec4(aC.rgb, aC.a * smoothstep(0.0, 0.08, k) * (1.0 - k) * (1.0 - k) * smoothstep(0.6, 3.0, -c.z));
           #endif
           gl_Position = projectionMatrix * c;
         }`,
       fragmentShader: /* glsl */ `
-        varying vec2 vU; varying vec4 vC; varying vec3 vW; varying float vK; ${FOG_GLSL}
+        varying vec2 vU; varying vec4 vC; varying vec3 vW; varying float vK, vH; ${FOG_GLSL}
         void main() {
           float d = dot(vU, vU); if (d > 1.0) discard;
           #ifdef SPARK
@@ -63,7 +66,7 @@ export class Particles {
           #else
             float a = pow(1.0 - d, 1.6);
             float n = 0.75 + 0.25 * sin(vU.x * 5.0 + vK * 9.0 + sin(vU.y * 6.0));
-            gl_FragColor = vec4(vC.rgb, vC.a * a * n);
+            gl_FragColor = vec4(vC.rgb, vC.a * a * n * smoothstep(0.0, 0.4, vH));
           #endif
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -111,7 +114,7 @@ export class Effects {
     this.group.add(this.sparks.mesh, this.smoke.mesh);
 
     // Rain: streaks in a box that wraps around the camera, tilted by camera velocity.
-    const N = 3600;
+    const N = 1500;
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
     g.setIndex([0, 1, 2, 0, 2, 3]);
@@ -139,7 +142,7 @@ export class Effects {
           vA = uAmt * smoothstep(0.6, 3.0, d) * smoothstep(23.0, 9.0, d) * step(0.0, wp.y);
           gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
         }`,
-      fragmentShader: `varying float vA; varying float vY; void main() { gl_FragColor = vec4(vec3(0.42, 0.44, 0.5) * vA * 0.24 * vY, 1.0);
+      fragmentShader: `varying float vA; varying float vY; void main() { gl_FragColor = vec4(vec3(0.55, 0.50, 0.58) * vA * 0.17 * vY, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -168,7 +171,8 @@ export class Effects {
     this.group.add(this.rain, this.motes);
   }
 
-  setRain(vel: THREE.Vector3, amount: number) { this.uVel.value.copy(vel); this.uAmt.value = amount; this.rain.visible = amount > 0.01; }
+  setRain(vel: THREE.Vector3, amount: number) {
+    (this.rain.geometry as THREE.InstancedBufferGeometry).instanceCount = Math.round(1500 * this.density); this.uVel.value.copy(vel); this.uAmt.value = amount; this.rain.visible = amount > 0.01; }
 
   /** Metal on concrete. n is the outward wall normal (unit, horizontal). */
   scrape(x: number, y: number, z: number, vx: number, vz: number, nx: number, nz: number, n: number, heat = 1) {
@@ -187,13 +191,19 @@ export class Effects {
 
   tyreSmoke(x: number, y: number, z: number, vx: number, vz: number, k: number) {
     if (Math.random() > this.density) return;
-    this.smoke.emit({ x, y: y + 0.15, z, vx: vx * 0.15 + rnd(-0.8, 0.8), vy: rnd(0.4, 1.3), vz: vz * 0.15 + rnd(-0.8, 0.8), life: rnd(0.8, 1.7), size: rnd(0.25, 0.45), grow: rnd(1.4, 2.4), drag: 1.5, gravity: -0.3, r: 0.17, g: 0.165, b: 0.16, a: 0.2 * k });
+    this.smoke.emit({ x, y: y + 0.3, z, vx: vx * 0.15 + rnd(-0.8, 0.8), vy: rnd(0.4, 1.3), vz: vz * 0.15 + rnd(-0.8, 0.8), life: rnd(0.8, 1.7), size: rnd(0.3, 0.5), grow: rnd(1.8, 3.2), drag: 1.5, gravity: -0.3, r: 0.5, g: 0.44, b: 0.47, a: 0.42 * k });
   }
 
-  flame(x: number, y: number, z: number, vx: number, vz: number, bx: number, bz: number) {
-    for (let i = 0; i < 2; i++) {
-      const h = rnd(6, 13), hot = Math.random();
-      this.sparks.emit({ x: x + rnd(-0.03, 0.03), y: y + rnd(-0.03, 0.03), z: z + rnd(-0.03, 0.03), vx: vx + bx * rnd(4, 12), vy: rnd(-0.4, 0.6), vz: vz + bz * rnd(4, 12), life: rnd(0.04, 0.13), size: rnd(0.05, 0.11), drag: 3, r: h * (0.25 + hot * 0.6), g: h * 0.5, b: h * (1.2 - hot * 0.8), a: 1 });
+  /** Hot rubber and road grit off a sliding wheel. */
+  driftSpark(x: number, y: number, z: number, vx: number, vz: number) {
+    const h = rnd(4, 11);
+    this.sparks.emit({ x, y: y + 0.06, z, vx: vx * rnd(0.3, 0.7) + rnd(-3, 3), vy: rnd(0.8, 4), vz: vz * rnd(0.3, 0.7) + rnd(-3, 3), life: rnd(0.2, 0.55), size: rnd(0.012, 0.026), drag: 1.4, gravity: 11, r: h, g: h * 0.5, b: h * 0.14, a: 1 });
+  }
+
+  flame(x: number, y: number, z: number, vx: number, vz: number, bx: number, bz: number, tint: THREE.Color) {
+    for (let i = 0; i < 1; i++) {
+      const h = rnd(5, 11), hot = Math.random() * 0.5;
+      this.sparks.emit({ x: x + rnd(-0.03, 0.03), y: y + rnd(-0.03, 0.03), z: z + rnd(-0.03, 0.03), vx: vx + bx * rnd(4, 12), vy: rnd(-0.4, 0.6), vz: vz + bz * rnd(4, 12), life: rnd(0.06, 0.2), size: rnd(0.03, 0.08), drag: 2, r: h * (tint.r + hot), g: h * (tint.g + hot), b: h * (tint.b + hot), a: 1 });
     }
   }
 

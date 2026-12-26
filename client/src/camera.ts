@@ -4,6 +4,9 @@ import { track } from '../../shared/track.ts';
 import type { Pose } from './sim.ts';
 
 export type View = 'chase' | 'far' | 'hood';
+/** lens and dolly push per nitro grade: off, steady, perfect, double, shockwave */
+const BURN_PUSH = [0, 0.42, 0.72, 0.56, 1];
+const _o = new THREE.Vector3();
 const noise = (t: number, s: number) => Math.sin(t * 13.7 + s) * 0.5 + Math.sin(t * 27.1 + s * 2.3) * 0.3 + Math.sin(t * 41.9 + s * 4.1) * 0.2;
 
 export class CameraRig {
@@ -16,6 +19,9 @@ export class CameraRig {
   private vel = new THREE.Vector3();
   private last = new THREE.Vector3();
   private fov = 62;
+  private swing = 0;
+  private lift = 0;
+  private push = 0;
   private kick = 0;
   private t = 0;
   private orbit = 0;
@@ -29,29 +35,46 @@ export class CameraRig {
   fovKick(a: number) { this.kick = Math.max(this.kick, a); }
   cycle() { this.view = this.view === 'chase' ? 'far' : this.view === 'far' ? 'hood' : 'chase'; this.fresh = true; }
 
+  /**
+   * Arcade chase. The camera follows where the car is going, not where it points, so a slide shows its
+   * flank and a 360 or barrel roll plays out in frame. Speed and nitro widen the lens while the camera
+   * closes in, which stretches the road without shrinking the car.
+   */
   chase(p: Pose, dt: number, back: boolean) {
-    const v = clamp(p.speed / 95, 0, 1.1);
-    const heading = p.yaw - clamp(p.slip, -0.6, 0.6) * 0.45;
-    if (this.fresh) this.yaw = heading;
-    this.yaw = lerpAngle(this.yaw, heading, damp(p.car.wreck > 0 ? 1.2 : 7.5, dt));
+    const c = p.car, v = clamp(Math.abs(p.speed) / 95, 0, 1.2), airborne = c.air > 0;
+    const heading = p.head + (c.drift !== 0 ? clamp(p.slip, -0.7, 0.7) * 0.22 : 0);
+    if (this.fresh) { this.yaw = heading; this.swing = 0; this.lift = 0; this.push = 0; }
+    this.yaw = lerpAngle(this.yaw, heading, damp(c.wreck > 0 ? 0.8 : c.drift !== 0 ? 5.5 : 8, dt));
+    // the camera slides to the outside of a drift and the horizon leans into it
+    this.swing = lerp(this.swing, c.drift * clamp(Math.abs(p.slip) / 0.5, 0, 1), damp(4, dt));
+    this.lift = lerp(this.lift, airborne ? 1 : 0, damp(airborne ? 6 : 3.5, dt));
+    this.push = lerp(this.push, BURN_PUSH[c.burn], damp(c.burn !== 0 ? 9 : 2.6, dt));
     const yaw = back ? this.yaw + Math.PI : this.yaw;
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    if (this.view === 'hood' && p.car.wreck <= 0) {
-      const o = new THREE.Vector3(0, 1.0, back ? -1.2 : 0.75).applyQuaternion(p.quat);
+    const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx;
+    const hood = this.view === 'hood' && c.wreck <= 0;
+    const lens = c.wreck > 0 ? 54 : 62 + v * v * 17 + this.push * 24 + this.lift * 4 + (hood ? 8 : 0);
+    if (hood) {
+      const o = _o.set(0, 1.0, back ? -1.2 : 0.75).applyQuaternion(p.quat);
       this.pos.copy(p.pos).add(o);
-      this.look.set(this.pos.x + Math.sin(p.yaw + (back ? Math.PI : 0)) * 20, this.pos.y - 0.6 + p.frame.slope * 20 * (back ? -1 : 1), this.pos.z + Math.cos(p.yaw + (back ? Math.PI : 0)) * 20);
+      const y = p.yaw + (back ? Math.PI : 0);
+      this.look.set(this.pos.x + Math.sin(y) * 20, this.pos.y - 0.6 + p.frame.slope * 20 * (back ? -1 : 1), this.pos.z + Math.cos(y) * 20);
     } else {
-      const far = this.view === 'far' ? 1.55 : 1;
-      const dist = (5.3 + v * 1.0 + (p.car.burning ? 0.55 : 0)) * far, h = (1.72 - v * 0.2) * (far > 1 ? 1.5 : 1);
-      const want = new THREE.Vector3(p.pos.x - fx * dist, p.pos.y + h - p.frame.slope * dist * (back ? -1 : 1) * 0.6, p.pos.z - fz * dist);
-      // the horizontal follow is rigid along the track (no rubber-banding at 300 km/h); height is soft
-      this.pos.x = want.x; this.pos.z = want.z;
-      this.pos.y = this.fresh ? want.y : lerp(this.pos.y, want.y, damp(9, dt));
-      this.keepInside(p.car.i);
-      this.look.set(p.pos.x + fx * 7, p.pos.y + 0.95 + p.frame.slope * 6, p.pos.z + fz * 7);
+      const far = this.view === 'far' ? 1.5 : 1;
+      // dolly in as the lens opens; what is left of the pull-back is the sense of being outrun
+      const zoom = lerp(1, Math.tan((62 * Math.PI) / 360) / Math.tan((this.fov * Math.PI) / 360), 0.72);
+      const dist = ((5.7 + v * 0.9 + this.push * 1.5) * zoom + this.lift * 1.5 + (c.wreck > 0 ? 2.2 : 0)) * far;
+      const h = ((1.62 - v * 0.3) * (far > 1 ? 1.5 : 1) + this.lift * 0.25 + (c.wreck > 0 ? 0.9 : 0));
+      const out = -this.swing * 1.25;
+      this.pos.x = p.pos.x - fx * dist + rx * out; this.pos.z = p.pos.z - fz * dist + rz * out;
+      const wantY = p.pos.y + h - p.frame.slope * dist * (back ? -1 : 1) * 0.6;
+      // rigid along the road (no rubber-banding at 400 km/h), soft in height so jumps read
+      this.pos.y = this.fresh ? wantY : lerp(this.pos.y, wantY, damp(airborne ? 7 : 11, dt));
+      this.keepInside(c.i);
+      const ahead = 8 - this.lift * 3;
+      this.look.set(p.pos.x + fx * ahead + rx * this.swing * 1.3, p.pos.y + 0.98 - v * 0.08 + p.frame.slope * 6, p.pos.z + fz * ahead + rz * this.swing * 1.3);
     }
-    const target = 60 + v * v * 17 + (p.car.burning ? 9 : 0) + (p.car.boost > 0 ? 6 : 0) + (this.view === 'hood' ? 10 : 0);
-    this.finish(target, dt, v * 0.02 + (p.car.burning ? 0.035 : 0), 0.018 * clamp(p.car.yr, -1.4, 1.4) * -v);
+    const turn = hood || c.spin > 0 ? 0 : 0.02 * clamp(c.yr, -1.4, 1.4) * -v;
+    this.finish(lens, dt, v * v * 0.022 + this.push * 0.05, turn + this.swing * 0.045);
   }
 
   /** Keep the lens out of the barriers and the tunnel lining. */
@@ -110,7 +133,7 @@ export class CameraRig {
   private finish(fov: number, dt: number, rumble: number, roll: number) {
     this.t += dt;
     this.kick *= Math.exp(-3.2 * dt);
-    this.fov = this.fresh ? fov : lerp(this.fov, fov + this.kick, damp(5, dt));
+    this.fov = this.fresh ? fov : lerp(this.fov, fov + this.kick, damp(6, dt));
     this.trauma = Math.max(0, this.trauma - dt * 1.35);
     const q = this.trauma * this.trauma + rumble, c = this.cam;
     c.position.copy(this.pos);

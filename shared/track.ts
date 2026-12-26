@@ -57,7 +57,10 @@ export interface TrackSample {
   s: number;
 }
 
-export interface Pad { s: number; lat: number; len: number; w: number }
+/** A launch ramp. `roll` throws the car into a barrel roll, to the left (-1) or right (1). */
+export interface Ramp { s: number; lat: number; len: number; w: number; h: number; roll: -1 | 0 | 1 }
+/** A nitro bottle floating over the road. The full one fills the whole tank. */
+export interface Bottle { s: number; lat: number; full: boolean }
 
 export interface Projection { i: number; s: number; lat: number; t: number }
 
@@ -82,7 +85,8 @@ export class Track {
   readonly samples: TrackSample[] = [];
   readonly length: number;
   readonly step: number;
-  readonly pads: Pad[];
+  readonly ramps: Ramp[];
+  readonly bottles: Bottle[];
   /** [startS, endS] of the covered section */
   readonly tunnel: [number, number];
   /** Start/finish line position */
@@ -158,14 +162,14 @@ export class Track {
 
     this.startS = this.nearestS(0, 40);
     this.tunnel = [this.nearestS(84, -120), this.nearestS(94, -330)];
-    this.pads = [
-      { s: this.nearestS(2, 130), lat: -4.5, len: 12, w: 4 },
-      { s: this.nearestS(200, 338), lat: 4, len: 12, w: 4 },
-      { s: this.nearestS(330, 108), lat: -4, len: 12, w: 4 },
-      { s: this.nearestS(400, -165), lat: 4, len: 12, w: 4 },
-      { s: this.nearestS(172, -185), lat: -3.5, len: 12, w: 4 },
-      { s: this.nearestS(92, -260), lat: 0, len: 14, w: 4 },
-      { s: this.nearestS(0, -230), lat: 4.5, len: 12, w: 4 },
+    // Ramps sit where the road stays gentle for the 120 m or so a car spends in the air.
+    const ramp = (s: number, lat: number, roll: -1 | 0 | 1): Ramp => ({ s, lat, len: 13, w: 5.4, h: 2, roll });
+    this.ramps = [ramp(108, 5, 1), ramp(396, -4.6, 0), ramp(786, 4.2, -1), ramp(936, -4.2, 0), ramp(2404, 4.4, 0)];
+    const bottle = (s: number, lat: number, full = false): Bottle => ({ s, lat, full });
+    this.bottles = [
+      bottle(60, -5), bottle(205, 0, true), bottle(470, 4.5), bottle(585, 6), bottle(705, -3), bottle(860, -5), bottle(1015, 5),
+      bottle(1130, 0), bottle(1235, -5), bottle(1345, 4), bottle(1470, 5.5), bottle(1590, -4), bottle(1690, 5, true), bottle(1800, -4.5),
+      bottle(1945, 3), bottle(2085, -3.5), bottle(2215, 5), bottle(2350, 4), bottle(2480, -5),
     ];
   }
 
@@ -253,6 +257,26 @@ export class Track {
     out.s = s;
     return out;
   }
+
+  /** Signed distance along the loop from a to b, -length/2 .. length/2. */
+  gap(a: number, b: number) {
+    const L = this.length;
+    let d = (b - a) % L;
+    if (d > L / 2) d -= L; else if (d < -L / 2) d += L;
+    return d;
+  }
+
+  /** The ramp under (s, lat), if any. */
+  rampAt(s: number, lat: number): Ramp | null {
+    for (const r of this.ramps) {
+      const d = s - r.s;
+      if (d >= 0 && d < r.len && Math.abs(lat - r.lat) < r.w / 2 + 0.4) return r;
+    }
+    return null;
+  }
+  /** Ramp surface: shallow at the foot, steepest at the lip. */
+  static rampHeight(r: Ramp, s: number) { const u = clamp((s - r.s) / r.len, 0, 1); return r.h * u * (0.45 + 0.55 * u); }
+  static rampSlope(r: Ramp, s: number) { const u = clamp((s - r.s) / r.len, 0, 1); return (r.h / r.len) * (0.45 + 1.1 * u); }
 
   /** Surface height at (s, lateral), including banking. */
   height(f: TrackSample, lat: number) {

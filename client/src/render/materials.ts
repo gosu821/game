@@ -13,7 +13,7 @@ export function lightUniforms() {
 }
 
 /** How many car lights each surface evaluates. Set once per quality tier. */
-export const tier = { roadCars: 8, otherCars: 3 };
+export const tier = { roadCars: 8, otherCars: 3, lite: false };
 const carsFor = (road?: boolean) => (road ? tier.roadCars : tier.otherCars);
 
 /**
@@ -29,7 +29,7 @@ export function trackLit(mat: THREE.MeshStandardMaterial, opts: { surface?: stri
         varying vec4 vT; varying vec2 vTan; varying vec2 vX; varying vec3 vW; varying vec3 vNw;`)
       .replace('#include <fog_vertex>', `#include <fog_vertex>
         vT = aT; vTan = aTan; vX = aX; vW = (modelMatrix * vec4(transformed, 1.0)).xyz; vNw = normalize(mat3(modelMatrix) * objectNormal);`);
-    sh.fragmentShader = `#define CAR_LIGHT_N ${carsFor(opts.road)}\n` + sh.fragmentShader
+    sh.fragmentShader = `#define CAR_LIGHT_N ${carsFor(opts.road)}\n${tier.lite ? '#define LITE\n' : ''}` + sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec4 vT; varying vec2 vTan; varying vec2 vX; varying vec3 vW; varying vec3 vNw;
         ${TRACK_LIGHT_GLSL}${CAR_LIGHT_GLSL}${opts.pars ?? ''}`)
@@ -62,24 +62,23 @@ export function trackLit(mat: THREE.MeshStandardMaterial, opts: { surface?: stri
         }`)
       .replace('ROUGH_HOOK', opts.spec ?? '');
   };
-  mat.customProgramCacheKey = () => `tl-${opts.key}-${carsFor(opts.road)}`;
+  mat.customProgramCacheKey = () => `tl-${opts.key}-${carsFor(opts.road)}-${tier.lite}`;
   return mat;
 }
 
 export function roadMaterial(tex: Textures) {
   const scale = track.length / Math.round(track.length / 2.8);
-  const pads = track.pads.map((p) => new THREE.Vector4(p.s, p.lat, p.len, p.w));
   return trackLit(new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, envMapIntensity: 1 }), {
     key: 'road',
     road: true,
     uniforms: {
       tAlb: { value: tex.asphalt.map }, tNrm: { value: tex.asphalt.normalMap }, tRgh: { value: tex.asphalt.roughnessMap }, tWat: { value: tex.waterNormal },
-      uPads: { value: pads }, uRain: shared.uRain,
+      uRain: shared.uRain,
     },
     pars: /* glsl */ `
-      uniform sampler2D tAlb, tNrm, tRgh, tWat; uniform vec4 uPads[${pads.length}]; uniform float uRain;
+      uniform sampler2D tAlb, tNrm, tRgh, tWat; uniform float uRain;
       float band(float x, float c, float w) { float a = fwidth(x) + 1e-4; return smoothstep(w + a, w - a, abs(x - c)); }
-      vec3 padGlow; float roadRough; vec3 roadN;
+      float roadRough; vec3 roadN;
     `,
     surface: /* glsl */ `
       {
@@ -89,7 +88,7 @@ export function roadMaterial(tex: Textures) {
         vec4 far = texture2D(tAlb, uv * 0.125 + 0.37);
         vec4 rg = texture2D(tRgh, uv);
         vec4 big = texture2D(tRgh, vec2(lat / 38.0, s / ${f(scale * 16)}));
-        vec3 col = alb.rgb * (0.55 + far.r * 2.0) * 0.8;
+        vec3 col = alb.rgb * (0.55 + far.r * 2.0) * 1.15;
         float dist = length(vW - cameraPosition);
 
         // rubbered-in racing line: darker, smoother
@@ -138,29 +137,19 @@ export function roadMaterial(tex: Textures) {
 
         vec3 nm = texture2D(tNrm, uv).xyz * 2.0 - 1.0;
         vec3 w1 = texture2D(tWat, vec2(lat, s) * 0.55 + vec2(uTime * 0.31, uTime * 0.17)).xyz * 2.0 - 1.0;
+        #ifdef LITE
+        vec3 w2 = w1.yxz;
+        #else
         vec3 w2 = texture2D(tWat, vec2(s, lat) * 0.83 - vec2(uTime * 0.27, -uTime * 0.23)).xyz * 2.0 - 1.0;
+        #endif
         float far01 = clamp(dist / 55.0, 0.0, 1.0);
         vec2 tilt = mix(nm.xy * mix(0.30, 0.05, far01), (w1.xy + w2.xy) * mix(0.05, 0.012, far01), pud);
         roadN = normalize(tR * tilt.x + tT * tilt.y + tU);
         sheen = mix(0.7, 1.0, pud);
-
-        // boost pads
-        padGlow = vec3(0.0);
-        for (int i = 0; i < ${pads.length}; i++) {
-          vec4 p = uPads[i];
-          vec2 q = vec2(lat - p.y, s - p.x);
-          if (abs(q.x) < p.w * 0.5 && q.y > 0.0 && q.y < p.z) {
-            float ch = fract((q.y + abs(q.x) * 0.9) / 2.4 - uTime * 2.6);
-            float a = smoothstep(0.0, 0.08, ch) * smoothstep(0.42, 0.34, ch);
-            float rim = smoothstep(p.w * 0.5 - 0.12, p.w * 0.5 - 0.06, abs(q.x));
-            padGlow += vec3(0.25, 0.62, 1.0) * (a * 3.4 + rim * 5.0 + 0.10);
-            col *= 0.4;
-          }
-        }
         diffuseColor.rgb = col;
       }
     `,
-    spec: 'roughnessFactor = roadRough; totalEmissiveRadiance += padGlow;',
+    spec: 'roughnessFactor = roadRough;',
     normal: 'Nw = normalize(roadN + (normalize(vNw) - tU)); normal = normalize((viewMatrix * vec4(Nw, 0.0)).xyz);',
   });
 }

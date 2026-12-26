@@ -1,16 +1,17 @@
 import * as THREE from 'three';
 import { BlendFunction, BloomEffect, Effect, EffectAttribute, EffectComposer, EffectPass, NoiseEffect, RenderPass, SMAAEffect, SMAAPreset, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { GLOW_DIR, installFog, shared } from './lighting.ts';
+import { GLOW_DIR, GRADE_GLSL, installFog, shared } from './lighting.ts';
 import { tier } from './materials.ts';
-import { makeEnvironment, makeSky } from './sky.ts';
+import { bakeSky, makeEnvironment, makeSky } from './sky.ts';
 import { makeTextures, type Textures } from './textures.ts';
 
-export type Quality = 'smooth' | 'ultra';
+export type Quality = 'smooth' | 'balanced' | 'ultra';
+const LOWER: Record<Quality, Quality | null> = { ultra: 'balanced', balanced: 'smooth', smooth: null };
 
 /** Lens pass: radial motion blur that grows with speed, plus lateral chromatic aberration, in HDR. */
 class LensEffect extends Effect {
-  constructor() {
+  constructor(taps: number) {
     super('LensEffect', /* glsl */ `
       uniform float uSpeed, uCA; uniform vec2 uCentre;
       float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
@@ -18,17 +19,14 @@ class LensEffect extends Effect {
         vec2 d = uv - uCentre; float r = dot(d * vec2(aspect, 1.0), d * vec2(aspect, 1.0));
         float j = ign(gl_FragCoord.xy);
         vec3 c = vec3(0.0), w = vec3(0.0);
-        for (int i = 0; i < 8; i++) {
-          float t = (float(i) + j) / 8.0;
+        for (int i = 0; i < ${taps}; i++) {
+          float t = (float(i) + j) / ${taps}.0;
           float k = t * uSpeed * r + (t - 0.5) * uCA * r;
           vec3 m = vec3(1.0 - t, 1.0 - abs(t * 2.0 - 1.0) * 0.8, t) + 0.12;
           m = mix(vec3(1.0), m, clamp(uCA * 40.0, 0.0, 1.0));
           c += clamp(texture2D(inputBuffer, uv - d * k).rgb, 0.0, 24.0) * m; w += m;
         }
         c /= w;
-        // gentle grade: cool the toe, keep highlights honest
-        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        c = mix(c, c * vec3(0.90, 0.99, 1.12), exp(-l * 7.0) * 0.6);
         outputColor = vec4(c, 1.0);
       }`, {
       attributes: EffectAttribute.CONVOLUTION,
@@ -37,13 +35,18 @@ class LensEffect extends Effect {
   }
 }
 
+/** Last step, after tone mapping. */
+class GradeEffect extends Effect {
+  constructor() { super('GradeEffect', `void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) { vec3 c = inputColor.rgb; ${GRADE_GLSL('c')} outputColor = vec4(c, 1.0); }`); }
+}
+
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.12, 5200);
   readonly tex: Textures;
-  readonly key = new THREE.DirectionalLight(0x9fb8dc, 0.9);
-  readonly rim = new THREE.DirectionalLight(0xff8a45, 0.9);
+  readonly key = new THREE.DirectionalLight(0xb9b6ee, 1.5);
+  readonly rim = new THREE.DirectionalLight(0xff7a3a, 3.2);
   quality: Quality = 'ultra';
   ultraOnly: THREE.Object3D[] = [];
   private composer: EffectComposer | null = null;
@@ -63,10 +66,12 @@ export class Stage {
     r.shadowMap.type = THREE.PCFShadowMap;
     this.tex = makeTextures(Math.min(8, r.capabilities.getMaxAnisotropy()));
 
-    this.scene.fog = new THREE.FogExp2(0x0d1118, 0.002);
+    this.scene.fog = new THREE.FogExp2(0x281a28, 0.0015);
+    bakeSky(r);
     this.scene.add(makeSky());
     this.scene.environment = makeEnvironment(r);
-    this.scene.environmentIntensity = 1.35;
+    this.scene.environmentIntensity = 1.15;
+    this.carEnv = makeEnvironment(r, true);
 
     // Key: cold skylight through the cloud gap, casting the shadows. Rim: the afterglow, low over the harbour.
     this.key.shadow.mapSize.set(2048, 2048);
@@ -78,23 +83,33 @@ export class Stage {
     addEventListener('resize', () => this.resize());
   }
 
+  /** Reflections for bodywork: the city's, plus the light lines a car studio would hang. */
+  readonly carEnv: THREE.Texture;
+  /** Called when even the lowest resolution of this tier is too slow. */
+  onStruggle: (next: Quality) => void = () => {};
+
   static detect(renderer: THREE.WebGLRenderer): Quality {
     const gl = renderer.getContext();
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
     if (/swiftshader|llvmpipe|software|basic render/i.test(name)) return 'smooth';
     if (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) return 'smooth';
-    if (/intel|uhd|iris|hd graphics|mali|adreno|vega \d\b|radeon\(tm\) graphics/i.test(name) && !/arc/i.test(name)) return 'smooth';
+    if (/iris|arc|vega \d|radeon(\(tm\))? (graphics|[67]\d\dm)|apple/i.test(name)) return 'balanced';
+    if (/intel|uhd|hd graphics|mali|adreno/i.test(name)) return 'smooth';
     return 'ultra';
   }
 
   setQuality(q: Quality) {
     this.quality = q;
     const ultra = q === 'ultra';
-    tier.roadCars = ultra ? 8 : 3;
+    const post = q !== 'smooth';
+    tier.roadCars = ultra ? 8 : post ? 5 : 3;
     tier.otherCars = ultra ? 3 : 1;
-    this.renderer.shadowMap.enabled = ultra;
-    this.key.castShadow = ultra;
+    tier.lite = !post;
+    this.renderer.shadowMap.enabled = post;
+    this.key.castShadow = post;
+    const size = ultra ? 2048 : 1024;
+    if (this.key.shadow.mapSize.x !== size) { this.key.shadow.mapSize.set(size, size); this.key.shadow.map?.dispose(); this.key.shadow.map = null; }
     for (const o of this.ultraOnly) o.visible = ultra;
     this.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material;
@@ -102,33 +117,35 @@ export class Stage {
     });
     this.composer?.dispose();
     this.composer = null; this.lens = null;
-    if (ultra) this.buildComposer();
+    if (post) this.buildComposer(ultra);
     this.scale = 1; this.slow = this.fast = 0;
     this.resize();
   }
 
-  private buildComposer() {
+  private buildComposer(ultra: boolean) {
     const c = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 0, stencilBuffer: false });
     c.addPass(new RenderPass(this.scene, this.camera));
+    if (ultra) {
     const ao = new N8AOPostPass(this.scene, this.camera, innerWidth, innerHeight);
     Object.assign(ao.configuration, { aoRadius: 2.2, distanceFalloff: 1.0, intensity: 3.2, halfRes: true, depthAwareUpsampling: true, gammaCorrection: false });
-    ao.setQualityMode('Medium');
+    ao.setQualityMode('Low');
     c.addPass(ao);
-    this.lens = new LensEffect();
+    }
+    this.lens = new LensEffect(ultra ? 8 : 5);
     c.addPass(new EffectPass(this.camera, this.lens));
     // HDR threshold makes the bloom selective: only emitters brighter than white contribute.
-    const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1.05, luminanceSmoothing: 0.35, intensity: 0.85, radius: 0.72, levels: 7 });
-    const vignette = new VignetteEffect({ offset: 0.28, darkness: 0.58 });
+    const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1.1, luminanceSmoothing: 0.35, intensity: 0.8, radius: 0.72, levels: ultra ? 7 : 5 });
+    const vignette = new VignetteEffect({ offset: 0.3, darkness: 0.42 });
     const grain = new NoiseEffect({ blendFunction: BlendFunction.OVERLAY, premultiply: false });
-    grain.blendMode.opacity.value = 0.075;
-    c.addPass(new EffectPass(this.camera, bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), vignette, grain));
-    c.addPass(new EffectPass(this.camera, new SMAAEffect({ preset: SMAAPreset.HIGH })));
+    grain.blendMode.opacity.value = 0.045;
+    c.addPass(new EffectPass(this.camera, bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), new GradeEffect(), vignette, grain));
+    c.addPass(new EffectPass(this.camera, new SMAAEffect({ preset: ultra ? SMAAPreset.HIGH : SMAAPreset.LOW })));
     this.composer = c;
   }
 
   resize() {
-    const w = innerWidth, h = innerHeight, ultra = this.quality === 'ultra';
-    const base = ultra ? Math.min(devicePixelRatio, 1.75) : Math.min(devicePixelRatio, 1);
+    const w = innerWidth, h = innerHeight;
+    const base = Math.min(devicePixelRatio, { ultra: 1.75, balanced: 1.25, smooth: 1 }[this.quality]);
     this.renderer.setPixelRatio(base * this.scale);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -139,9 +156,10 @@ export class Stage {
   /** Trade resolution for frame rate in small steps, and give it back when there is headroom. */
   adapt(fps: number) {
     if (document.hidden) return;
-    if (fps < 50) { this.slow++; this.fast = 0; } else if (fps > 57) { this.fast++; this.slow = 0; } else this.slow = this.fast = 0;
-    const min = this.quality === 'ultra' ? 0.6 : 0.5;
-    if (this.slow >= 3 && this.scale > min) { this.scale = Math.max(min, this.scale - 0.12); this.slow = 0; this.resize(); }
+    if (fps < 52) { this.slow++; this.fast = 0; } else if (fps > 57) { this.fast++; this.slow = 0; } else this.slow = this.fast = 0;
+    const min = this.quality === 'ultra' ? 0.65 : this.quality === 'balanced' ? 0.65 : 0.55;
+    if (this.slow >= 2 && this.scale > min) { this.scale = Math.max(min, this.scale - (fps < 38 ? 0.2 : 0.1)); this.slow = 0; this.resize(); }
+    else if (this.slow >= 8 && fps < 46) { this.slow = 0; const next = LOWER[this.quality]; if (next) this.onStruggle(next); }
     else if (this.fast >= 14 && this.scale < 1) { this.scale = Math.min(1, this.scale + 0.06); this.fast = 0; this.resize(); }
   }
   get renderScale() { return this.scale; }
@@ -154,10 +172,10 @@ export class Stage {
 
   followShadows(x: number, y: number, z: number) {
     // Snap to texels so shadow edges do not crawl.
-    const t = 96 / 2048;
+    const t = 96 / this.key.shadow.mapSize.x;
     x = Math.round(x / t) * t; z = Math.round(z / t) * t;
     this.key.target.position.set(x, y, z);
-    this.key.position.set(x - 62, y + 118, z + 46);
+    this.key.position.set(x + 74, y + 96, z - 52);
   }
 
   render(dt: number) {

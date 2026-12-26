@@ -29,13 +29,16 @@ function clearance(x: number, z: number) {
 }
 
 export interface Screens { billboard: THREE.Mesh; monolith: THREE.Mesh; skyline: THREE.Mesh }
-export interface City { group: THREE.Group; screens: Screens; ultraOnly: THREE.Object3D[]; beacons: THREE.Vector3[] }
+/** Detail that is only worth drawing up close. */
+export interface Near { object: THREE.Object3D; at: THREE.Vector3; range: number }
+export interface City { group: THREE.Group; screens: Screens; near: Near[]; beacons: THREE.Vector3[] }
 
 export function buildCity(tex: Textures): City {
   const group = new THREE.Group();
   const r = rng(90210);
   const o = new THREE.Object3D();
   const beacons: THREE.Vector3[] = [];
+  const near: Near[] = [];
 
   // ---- ground and quay wall
   const shape = new THREE.Shape([new THREE.Vector2(-1500, 1000), ...SHORE.map(([x, z]) => new THREE.Vector2(x, z)), new THREE.Vector2(-1500, -1000)]);
@@ -87,7 +90,11 @@ export function buildCity(tex: Textures): City {
   list.forEach((b, i) => { o.position.set(b.x, b.y, b.z); o.rotation.set(0, b.ry, 0); o.scale.set(b.w, b.h, b.d); o.updateMatrix(); towers.setMatrixAt(i, o.matrix); });
   towers.castShadow = true; towers.receiveShadow = true;
   towers.computeBoundingSphere();
-  group.add(towers);
+  // Lay the skyline's depth down first; the window shader then runs once per pixel, not once per tower behind it.
+  const depth = new THREE.InstancedMesh(cube, new THREE.MeshBasicMaterial({ colorWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 }), 1);
+  depth.instanceMatrix = towers.instanceMatrix; depth.count = list.length; depth.boundingSphere = towers.boundingSphere;
+  depth.renderOrder = 10; towers.renderOrder = 11;
+  group.add(depth, towers);
   o.scale.set(1, 1, 1); o.rotation.set(0, 0, 0);
 
   // ---- container yard
@@ -168,7 +175,7 @@ export function buildCity(tex: Textures): City {
       o.position.set(k * 1.1 + (r() - 0.5) * 0.2, 0.75 * (k + 1), z + (r() - 0.5) * 0.25); o.scale.setScalar(0.88 + r() * 0.24); o.rotation.y = (r() - 0.5) * 0.8; o.updateMatrix(); crowd.push(o.matrix.clone());
     }
     o.scale.set(1, 1, 1); o.rotation.set(0, 0, 0);
-    const person = mergeGeometries([new THREE.CapsuleGeometry(0.2, 0.55, 2, 6).translate(0, 0.5, 0), new THREE.SphereGeometry(0.13, 6, 5).translate(0, 1.12, 0)]);
+    const person = mergeGeometries([new THREE.CapsuleGeometry(0.2, 0.55, 1, 5).translate(0, 0.5, 0), new THREE.SphereGeometry(0.13, 5, 3).translate(0, 1.12, 0)]);
     const pm = new THREE.InstancedMesh(person, new THREE.MeshStandardMaterial({ roughness: 0.95 }), crowd.length);
     crowd.forEach((m, i) => { pm.setMatrixAt(i, m); pm.setColorAt(i, new THREE.Color().setHSL(r(), r() * r() * 0.35, 0.03 + r() * r() * 0.16)); });
     const flood = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 72).translate(-1.4, 14.2, 0), emissive(0xffdcae, 5));
@@ -176,6 +183,7 @@ export function buildCity(tex: Textures): City {
     // stand rises away from the track, which is on the driver's left (+x)
     poseOnTrack(g, track.startS - 36, -(track.at(track.startS).hw + 5));
     group.add(g);
+    near.push({ object: pm, at: g.position.clone(), range: 210 });
   }
 
   // ---- screens: Higgsfield clips or their shader stand-ins are projected onto these
@@ -221,5 +229,5 @@ export function buildCity(tex: Textures): City {
   });
   group.add(new THREE.Points(bg, bm));
 
-  return { group, screens: { billboard, monolith, skyline }, ultraOnly: [], beacons };
+  return { group, screens: { billboard, monolith, skyline }, near, beacons };
 }

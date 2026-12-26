@@ -37,7 +37,7 @@ export const shared = {
   uGlowDir: { value: GLOW_DIR },
   /** xyz world position, w = brake/tail intensity */
   uCarPos: { value: Array.from({ length: CAR_LIGHTS }, () => new THREE.Vector4(0, -999, 0, 0)) },
-  /** xz forward, z = headlight intensity, w = nitro flame intensity */
+  /** xz forward, z = headlight intensity, w = nitro grade plus flame intensity as the fraction */
   uCarDir: { value: Array.from({ length: CAR_LIGHTS }, () => new THREE.Vector4(0, 1, 0, 0)) },
   /** transient explosion/flash light: xyz, w intensity */
   uFlash: { value: new THREE.Vector4(0, -999, 0, 0) },
@@ -138,6 +138,7 @@ float lineGlow(vec3 o, vec3 d, vec3 c, float rough, float size) {
   float s = size + rough * t * 0.4;
   return exp(-dot(m, m) / (s * s)) / (1.0 + s * s * 9.0);
 }
+vec3 burnTint(float w) { float g = floor(w); return (g < 1.5 ? vec3(1.0, 0.62, 0.12) : g < 2.5 ? vec3(0.12, 0.55, 1.0) : g < 3.5 ? vec3(1.0, 0.26, 0.05) : vec3(0.72, 0.16, 1.0)) * (g < 0.5 ? 0.0 : fract(w)); }
 void carLights(vec3 P, vec3 N, vec3 R, float rough, out vec3 diff, out vec3 spec) {
   diff = vec3(0.0); spec = vec3(0.0);
   for (int i = 0; i < CAR_LIGHT_N; i++) {
@@ -153,7 +154,8 @@ void carLights(vec3 P, vec3 N, vec3 R, float rough, out vec3 diff, out vec3 spec
     }
     float back = length(rel - fw * -2.3 - vec3(0.0, 0.5, 0.0));
     diff += vec3(1.0, 0.04, 0.02) * c.w * 0.5 / (1.0 + back * back * 0.9);
-    diff += vec3(0.35, 0.6, 1.0) * q.w * 2.2 / (1.0 + back * back * 0.5);
+    vec3 burn = burnTint(q.w);
+    diff += burn * 3.4 / (1.0 + back * back * 0.4);
     for (int j = 0; j < 2; j++) {
       vec3 sidev = rt * (j == 0 ? -0.7 : 0.7);
       vec3 tail = c.xyz + fw * -2.3 + sidev + vec3(0.0, 0.62, 0.0);
@@ -161,7 +163,7 @@ void carLights(vec3 P, vec3 N, vec3 R, float rough, out vec3 diff, out vec3 spec
       vec3 head = c.xyz + fw * 2.25 + sidev + vec3(0.0, 0.6, 0.0);
       spec += vec3(0.95, 0.97, 1.0) * q.z * 9.0 * lineGlow(P, R, head, rough, 0.1);
     }
-    spec += vec3(0.4, 0.65, 1.0) * q.w * 14.0 * lineGlow(P, R, c.xyz + fw * -2.9 + vec3(0.0, 0.4, 0.0), rough, 0.25);
+    spec += burn * 16.0 * lineGlow(P, R, c.xyz + fw * -2.9 + vec3(0.0, 0.4, 0.0), rough, 0.25);
   }
   vec3 fl = uFlash.xyz - P; float fd = dot(fl, fl);
   diff += vec3(1.0, 0.5, 0.18) * uFlash.w * max(dot(N, fl) / sqrt(fd), 0.0) * 60.0 / (4.0 + fd);
@@ -169,8 +171,8 @@ void carLights(vec3 P, vec3 N, vec3 R, float rough, out vec3 diff, out vec3 spec
 }
 `;
 
-export const FOG_BASE = new THREE.Color(0.040, 0.053, 0.075);
-const FOG_DENSITY = 0.0021;
+export const FOG_BASE = new THREE.Color(0.150, 0.098, 0.150);
+const FOG_DENSITY = 0.0015;
 
 /** Directional, height-weighted fog: warm toward the afterglow, denser at street level. */
 export const FOG_GLSL = /* glsl */ `
@@ -182,9 +184,12 @@ vec4 fogAt(vec3 P) {
   float f = 1.0 - exp(-pow(d * ${f(FOG_DENSITY)} * layer, 1.3));
   float sun = pow(max(dot(normalize(dir.xz + 1e-4), normalize(vec2(${f(GLOW_DIR.x)}, ${f(GLOW_DIR.z)}))), 0.0), 3.0);
   vec3 c = vec3(${f(FOG_BASE.r)}, ${f(FOG_BASE.g)}, ${f(FOG_BASE.b)});
-  return vec4(c + vec3(0.30, 0.105, 0.036) * sun * exp(-max(dir.y, 0.0) * 5.0), f);
+  return vec4(c + vec3(0.82, 0.27, 0.085) * sun * exp(-max(dir.y, 0.0) * 5.0), f);
 }
 `;
+
+/** Final grade in display light: richer colour, a little more bite. Same on every tier. */
+export const GRADE_GLSL = (c: string) => `{ float lum0 = dot(${c}, vec3(0.2126, 0.7152, 0.0722)); ${c} = clamp(mix(vec3(lum0), ${c}, 1.24), 0.0, 1.0); ${c} = mix(${c}, ${c} * ${c} * (3.0 - 2.0 * ${c}), 0.22); }`;
 
 /**
  * Swap Three's flat fog for the one above on every built-in material, and apply it in linear light
@@ -198,5 +203,8 @@ export function installFog() {
   C.fog_fragment = '';
   C.tonemapping_fragment = `#ifdef USE_FOG
     { vec4 fg = fogAt(vFogPos); gl_FragColor.rgb = mix(gl_FragColor.rgb, fg.rgb, fg.a); }
-  #endif\n` + C.tonemapping_fragment;
+  #endif\n` + C.tonemapping_fragment + `
+  #ifdef TONE_MAPPING
+    ${GRADE_GLSL('gl_FragColor.rgb')}
+  #endif\n`;
 }

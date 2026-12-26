@@ -1,6 +1,6 @@
 import { clamp } from '../shared/math.ts';
 import {
-  DT, NEUTRAL, byDistance, copyInput, gridSlot, makeCar, placeCar, speedOf, stepWorld,
+  DT, NEUTRAL, byDistance, copyInput, gridSlot, makeCar, placeCar, resetCar, speedOf, stepWorld,
   type Car, type Input, type Sink, type World,
 } from '../shared/physics.ts';
 import {
@@ -244,7 +244,8 @@ export class Room {
       const c = this.car(d.id)!;
       const g = gridSlot(slot);
       placeCar(c, g.s, g.lat);
-      Object.assign(c, { dist: g.dist, nitro: 50, hp: 100, wreck: 0, ghost: 0, boost: 0, draft: 0, burning: false, spent: false, hitBy: -1, hitT: 0 });
+      resetCar(c);
+      c.dist = g.dist;
       copyInput(c.input, NEUTRAL);
     });
   }

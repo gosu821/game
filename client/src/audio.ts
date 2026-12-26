@@ -10,7 +10,7 @@ interface Voice { id: number; osc: OscillatorNode[]; lfo: OscillatorNode; lfoGai
 const GEARS = [0, 17, 30, 44, 59, 75, 200];
 const TONE = [1, 0.72, 1.28, 1.12];
 
-export interface EngineState { id: number; vehicle: number; pos: THREE.Vector3; speed: number; throttle: boolean; slip: number; nitro: boolean; wreck: boolean; me: boolean }
+export interface EngineState { id: number; vehicle: number; pos: THREE.Vector3; speed: number; throttle: boolean; slip: number; nitro: number; wreck: boolean; me: boolean }
 
 export class Sound {
   private ctx: AudioContext | null = null;
@@ -148,12 +148,12 @@ export class Sound {
       [0.5, 1, 1.007, 1.5].forEach((m, i) => x.osc[i].frequency.setTargetAtTime(f * m, t, 0.02));
       x.lfo.frequency.setTargetAtTime(f * 0.25, t, 0.02);
       const load = c.throttle && x.dip <= 0 ? 1 : 0.42;
-      x.f1.frequency.setTargetAtTime(260 + x.rpm * 2100 * load + (c.nitro ? 900 : 0), t, 0.04);
+      x.f1.frequency.setTargetAtTime(260 + x.rpm * 2100 * load + (c.nitro ? 600 + c.nitro * 250 : 0), t, 0.04);
       x.f2.frequency.setTargetAtTime(420 + x.rpm * 900, t, 0.04);
       const base = c.me ? 0.13 : 0.34;
       x.gain.gain.setTargetAtTime(c.wreck ? 0 : base * (0.45 + 0.55 * load) * (env.lobby ? 0.35 : 1), t, 0.05);
       x.tyre.gain.setTargetAtTime(c.wreck ? 0 : clamp((Math.abs(c.slip) - 0.09) * 4, 0, 1) * clamp(s / 20, 0, 1) * (c.me ? 0.34 : 0.6), t, 0.05);
-      x.nitro.gain.setTargetAtTime(c.nitro ? (c.me ? 0.3 : 0.55) : 0, t, 0.04);
+      x.nitro.gain.setTargetAtTime(c.nitro ? (c.me ? 0.24 : 0.45) + c.nitro * 0.04 : 0, t, 0.04);
       x.pan.positionX.setTargetAtTime(c.pos.x, t, 0.015); x.pan.positionY.setTargetAtTime(c.pos.y + 0.5, t, 0.015); x.pan.positionZ.setTargetAtTime(c.pos.z, t, 0.015);
     }
   }
@@ -207,6 +207,15 @@ export class Sound {
     ch.forEach((f, i) => { this.tone({ type: 'sawtooth', f0: f, dur: 4, vol: 0.055, delay: i * 0.09 }); this.tone({ type: 'sawtooth', f0: f * 1.004, dur: 4, vol: 0.05, delay: i * 0.09 }); });
     this.tone({ f0: 73.4, f1: 36, dur: 2.4, vol: 0.9 });
   }
+  /** The shockwave: a sub drop, a crack, and a tail that opens up. */
+  shockwave(at: [number, number, number]) {
+    this.tone({ f0: 140, f1: 28, dur: 0.9, vol: 1.3, at }); this.tone({ type: 'sawtooth', f0: 1400, f1: 90, dur: 0.5, vol: 0.12, at });
+    this.burst({ type: 'bandpass', f0: 5200, f1: 380, q: 0.7, dur: 0.7, vol: 1.1, at });
+  }
+  bottle(full: boolean) { (full ? [523, 659, 784, 1047] : [659, 988]).forEach((f, i) => this.tone({ type: 'triangle', f0: f, dur: 0.16, vol: 0.13, delay: i * 0.05 })); this.burst({ type: 'highpass', f0: 3000, f1: 7000, dur: 0.25, vol: 0.12 }); }
+  launch() { this.burst({ type: 'bandpass', f0: 700, f1: 2400, q: 0.8, dur: 0.5, vol: 0.3 }); }
+  /** Reward for a stunt; level 2 is the brighter one. */
+  chime(level: number) { (level > 1 ? [784, 1175, 1568] : [784, 1047]).forEach((f, i) => this.tone({ type: 'triangle', f0: f, dur: 0.2, vol: 0.09, delay: i * 0.045 })); }
   whoosh() { this.burst({ type: 'bandpass', f0: 200, f1: 1800, q: 0.8, dur: 0.8, vol: 0.35 }); }
   message() { this.tone({ f0: 880, dur: 0.07, vol: 0.06 }); this.tone({ f0: 1318, dur: 0.1, vol: 0.05, delay: 0.06 }); }
 }

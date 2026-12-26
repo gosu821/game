@@ -99,13 +99,13 @@ export function makeTextures(aniso: number) {
   const ch = new Float32Array(N * N);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const i = y * N + x, seam = y % 128 < 3 || x % 256 < 3 ? 1 : 0;
-    ch[i] = cf[i] * 0.8 - (pores[i] > 0.86 ? 0.5 : 0) - seam * 0.8;
+    ch[i] = cf[i] * 0.8 - (pores[i] > 0.93 ? 0.16 : 0) - seam * 0.8;
   }
   const concrete: Surface = {
     normalMap: normalMap(ch, N, 2.0, aniso),
     map: pack(N, aniso, true, (i, _x, y) => {
       const run = streak[i] * ss(0.2, 1, y / N) * 0.2;
-      const v = 0.5 + (cf[i] - 0.5) * 0.35 + (blotch[i] - 0.5) * 0.3 - (pores[i] > 0.86 ? 0.12 : 0) - run;
+      const v = 0.5 + (cf[i] - 0.5) * 0.35 + (blotch[i] - 0.5) * 0.3 - (pores[i] > 0.93 ? 0.04 : 0) - run;
       return [v * 1.0, v * 0.975, v * 0.93];
     }),
     roughnessMap: pack(N, aniso, false, (i) => [1, 0.62 + blotch[i] * 0.4, 0]),
