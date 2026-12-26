@@ -1,4 +1,3 @@
-import type { Server, Socket } from 'socket.io';
 import { clamp } from '../shared/math.ts';
 import {
   DT, NEUTRAL, byDistance, copyInput, gridSlot, makeCar, placeCar, speedOf, stepWorld,
@@ -6,14 +5,20 @@ import {
 } from '../shared/physics.ts';
 import {
   EMOTES, MAX_PLAYERS, Phase, SNAPSHOT_EVERY, decodeInputs, encodeSnapshot, personalise, unpackInput,
-  type ClientToServer, type Feed, type ResultRow, type RoomInfo, type SeqInput, type ServerToClient,
+  type Feed, type ResultRow, type RoomInfo, type SeqInput, type ServerToClient,
 } from '../shared/protocol.ts';
 import { track } from '../shared/track.ts';
 import { PAINTS, VEHICLES } from '../shared/vehicles.ts';
 import { drive, makeBrain, type BotBrain } from './bots.ts';
 
-export type Sock = Socket<ClientToServer, ServerToClient>;
-export type IO = Server<ClientToServer, ServerToClient>;
+type Emit = <E extends keyof ServerToClient>(event: E, ...args: Parameters<ServerToClient[E]>) => unknown;
+/** What a room needs from a connection. Socket.io sockets fit, and so do the peer links in client/src/p2p.ts. */
+export interface Sock {
+  readonly id: string;
+  readonly emit: Emit;
+  /** may drop the message when the link is congested */
+  readonly volatile: { readonly emit: Emit };
+}
 
 const num = (v: string | undefined, d: number) => (v && Number(v) > 0 ? Number(v) : d);
 export const ROUND_SECONDS = num(process.env.ROUND_SECONDS, 180);
@@ -70,7 +75,7 @@ export class Room {
   private results: ResultRow[] = [];
   private sink: Sink;
 
-  constructor(private io: IO, readonly code: string) {
+  constructor(readonly code: string) {
     this.sink = { wreck: (car, by) => this.onWreck(car, by) };
     this.fill();
   }
@@ -82,7 +87,6 @@ export class Room {
 
   add(sock: Sock) {
     this.members.set(sock.id, { sock, driver: null, chatAt: 0, ping: 0 });
-    sock.join(this.code);
     sock.emit('room', this.info());
     if (this.phase === Phase.Results) sock.emit('results', this.results);
     this.rosterDirty = true;
@@ -91,7 +95,6 @@ export class Room {
   remove(sock: Sock) {
     this.release(sock);
     this.members.delete(sock.id);
-    sock.leave(this.code);
     this.rosterDirty = true;
   }
 
@@ -269,7 +272,7 @@ export class Room {
     const clean = text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
     if (!clean) return;
     m.chatAt = now;
-    this.io.to(this.code).emit('chat', { id: m.driver.id, name: m.driver.name, text: clean });
+    this.toAll('chat', { id: m.driver.id, name: m.driver.name, text: clean });
   }
 
   emote(sock: Sock, e: unknown) {
@@ -277,7 +280,7 @@ export class Room {
     const now = Date.now();
     if (!m?.driver || typeof e !== 'number' || !EMOTES[e] || now - m.chatAt < 400) return;
     m.chatAt = now;
-    this.io.to(this.code).emit('emote', { id: m.driver.id, e });
+    this.toAll('emote', { id: m.driver.id, e });
   }
 
   ping(sock: Sock, rtt: unknown) {
@@ -324,7 +327,7 @@ export class Room {
     win.wins++;
     // The winner must be upright for their close-up.
     if (order[0].wreck > 0) { order[0].wreck = 0; order[0].hp = 100; }
-    this.io.to(this.code).emit('results', this.results);
+    this.toAll('results', this.results);
   }
 
   private get timeScale() { return this.phase === Phase.Finish ? FINISH_SCALE : 1; }
@@ -416,7 +419,9 @@ export class Room {
 
   // ------------------------------------------------------------ output
 
-  private feed(f: Feed) { this.io.to(this.code).emit('feed', f); }
+  private toAll: Emit = (event, ...args) => { for (const m of this.members.values()) m.sock.emit(event, ...args); };
+
+  private feed(f: Feed) { this.toAll('feed', f); }
 
   private info(): RoomInfo {
     return {
@@ -431,7 +436,7 @@ export class Room {
   private sendRoster() {
     this.rosterDirty = false;
     this.rosterAt = this.tick;
-    this.io.to(this.code).emit('room', this.info());
+    this.toAll('room', this.info());
   }
 
   private sendSnapshot() {

@@ -5,20 +5,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server } from 'socket.io';
-import { DT } from '../shared/physics.ts';
-import { MAX_PLAYERS, type ServerInfo } from '../shared/protocol.ts';
-import { Room, type IO, type Sock } from './room.ts';
+import type { ClientToServer, ServerInfo, ServerToClient } from '../shared/protocol.ts';
+import { Hub } from './hub.ts';
 import { codespaceUrl, lanAddresses } from './urls.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 3000;
 const DEV = process.argv.includes('--dev');
-const DEFAULT_ROOM = 'MAIN';
 
 const app = express();
 app.disable('x-powered-by');
 const http = createServer(app);
-const io: IO = new Server(http, {
+const io = new Server<ClientToServer, ServerToClient>(http, {
   serveClient: false,
   perMessageDeflate: false,
   maxHttpBufferSize: 16 * 1024,
@@ -26,10 +24,10 @@ const io: IO = new Server(http, {
   destroyUpgrade: !DEV,
 });
 
-const rooms = new Map<string, Room>();
+const hub = new Hub();
 
 app.get('/healthz', (_req, res) => {
-  res.json({ ok: true, uptime: Math.round(process.uptime()), rooms: [...rooms.values()].map((r) => ({ code: r.code, humans: r.humans, connected: r.members.size, phase: r.phaseName })) });
+  res.json({ ok: true, uptime: Math.round(process.uptime()), rooms: [...hub.rooms.values()].map((r) => ({ code: r.code, humans: r.humans, connected: r.members.size, phase: r.phaseName })) });
 });
 app.get('/api/info', (_req, res) => {
   const cs = codespaceUrl(PORT);
@@ -71,58 +69,8 @@ if (DEV) {
   app.get('/{*any}', (_req, res) => { res.sendFile(path.join(dist, 'index.html')); });
 }
 
-const cleanCode = (v: unknown) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12) || DEFAULT_ROOM;
-
-/** Full rooms spill over into MAIN-2, MAIN-3, ... */
-function roomFor(code: string): Room {
-  for (let n = 1; ; n++) {
-    const c = n === 1 ? code : `${code}-${n}`;
-    const r = rooms.get(c);
-    if (!r) { const made = new Room(io, c); rooms.set(c, made); return made; }
-    if (r.members.size < MAX_PLAYERS) return r;
-  }
-}
-
-io.on('connection', (sock: Sock) => {
-  let room: Room | null = null;
-  sock.on('hello', (code, ack) => {
-    if (typeof ack !== 'function') return;
-    room?.remove(sock);
-    room = roomFor(cleanCode(code));
-    ack(room.code);
-    room.add(sock);
-  });
-  sock.on('join', (p, ack) => {
-    if (typeof ack !== 'function') return;
-    ack(room && p && typeof p === 'object' ? room.join(sock, { ...p }) : -1);
-  });
-  sock.on('look', (p) => { if (p && typeof p === 'object') room?.look(sock, { ...p }); });
-  sock.on('leaveGrid', () => room?.release(sock));
-  sock.on('start', () => room?.start(sock));
-  sock.on('skip', () => room?.skip(sock));
-  sock.on('grid', (n) => room?.setGrid(sock, n));
-  sock.on('input', (b) => room?.input(sock, b));
-  sock.on('chat', (t) => room?.chat(sock, t));
-  sock.on('emote', (e) => room?.emote(sock, e));
-  sock.on('hb', (rtt, ack) => { room?.ping(sock, rtt); if (typeof ack === 'function') ack(); });
-  sock.on('disconnect', () => { room?.remove(sock); room = null; });
-});
-
-let last = performance.now(), acc = 0;
-setInterval(() => {
-  const now = performance.now();
-  acc = Math.min(acc + (now - last) / 1000, 0.25);
-  last = now;
-  while (acc >= DT) {
-    acc -= DT;
-    for (const [code, r] of rooms) {
-      // An empty room lingers long enough to survive a reload or a Wi-Fi blip.
-      r.idle = r.members.size ? 0 : r.idle + DT;
-      if (r.idle > 20) { rooms.delete(code); continue; }
-      r.step();
-    }
-  }
-}, 5);
+io.on('connection', (sock) => { const close = hub.connect(sock); sock.on('disconnect', close); });
+setInterval(() => hub.tick(), 5);
 
 http.on('error', (e: NodeJS.ErrnoException) => {
   if (e.code === 'EADDRINUSE') console.error(`Port ${PORT} is already in use. Stop the other server or run PORT=3001 npm start.`);

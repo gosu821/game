@@ -143,7 +143,7 @@ export class HiggsfieldCinematicManager {
   /** Ask the server which clips exist. Anything missing simply stays procedural. */
   async load() {
     try {
-      const r = await fetch('/api/cinematics', { cache: 'no-store' });
+      const r = await fetch(import.meta.env.MODE === 'pages' ? 'cinematics.json' : '/api/cinematics', { cache: 'no-store' });
       if (r.ok) this.slots = await r.json();
     } catch { /* offline or old server: stay procedural */ }
     for (const slot of this.screens.keys()) {
@@ -156,7 +156,7 @@ export class HiggsfieldCinematicManager {
     }
   }
 
-  private url(slot: Slot) { const s = this.slots[slot]; return s?.present ? `/assets/higgsfield/${encodeURIComponent(s.file)}` : null; }
+  private url(slot: Slot) { const s = this.slots[slot]; return s?.present ? `${import.meta.env.BASE_URL}assets/higgsfield/${encodeURIComponent(s.file)}` : null; }
   has(slot: Slot) { return !!this.url(slot); }
 
   private project(slot: ScreenSlot, url: string) {

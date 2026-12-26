@@ -39,6 +39,19 @@ Some organisations disable public ports. In that case choose **Private to Organi
 
 `?room=NAME` opens a separate room. Without it everyone lands in the same one. A 17th person is sent to an overflow room.
 
+## Static website (GitHub Pages)
+
+```bash
+npm run build:pages
+```
+
+The site lands in `dist-pages/` and works from any folder, for example `https://user.github.io/racing/`. GitHub Pages cannot run a server, so the player who opens a room first runs the game server inside their browser tab, and everyone else connects to that tab over WebRTC.
+
+- A visitor without an invite link gets a private room of their own. Share the link or QR code from the garage.
+- If the host closes the tab, another player takes over within a few seconds and the room returns to the garage.
+- Browsers find each other through the free public PeerJS service. If it is unreachable you can still race the bots. Players in a room can see each other's IP address, as with any direct connection.
+- Very strict office networks can block WebRTC. Use the Wi-Fi or Codespaces setup above in that case.
+
 ## Controls
 
 | Action | Keyboard | Gamepad |

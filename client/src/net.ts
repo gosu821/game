@@ -1,11 +1,30 @@
 import { io, type Socket } from 'socket.io-client';
 import { encodeInputs, type ClientToServer, type SeqInput, type ServerInfo, type ServerToClient } from '../../shared/protocol.ts';
+import { PeerSocket } from './p2p.ts';
 
-/** Always talks to the origin that served the page, so LAN IPs, localhost and https://*.app.github.dev all just work. */
+/** True in the static build (`npm run build:pages`), where there is no server to talk to. */
+export const STATIC = import.meta.env.MODE === 'pages';
+
+const roomFromUrl = () => (new URLSearchParams(location.search).get('room') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
+
+/** The static site is public, so a visitor without an invite gets a private room of their own. */
+function staticRoom() {
+  const given = roomFromUrl();
+  if (given) return given;
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => letters[b % letters.length]).join('');
+  const url = new URL(location.href);
+  url.searchParams.set('room', code);
+  history.replaceState(null, '', url);
+  return code;
+}
+
+/** With a server: always talks to the origin that served the page, so LAN IPs, localhost and https://*.app.github.dev all just work. */
 export class Net {
-  readonly sock: Socket<ServerToClient, ClientToServer> = io(window.location.origin, { transports: ['websocket', 'polling'], reconnectionDelay: 500, reconnectionDelayMax: 3000 });
+  room = STATIC ? staticRoom() : roomFromUrl();
+  readonly peer = STATIC ? new PeerSocket(this.room) : null;
+  readonly sock = (this.peer ?? io(window.location.origin, { transports: ['websocket', 'polling'], reconnectionDelay: 500, reconnectionDelayMax: 3000 })) as Socket<ServerToClient, ClientToServer>;
   ping = 0;
-  room = (new URLSearchParams(location.search).get('room') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
 
   constructor() {
     setInterval(() => {
@@ -19,6 +38,7 @@ export class Net {
 
   /** The link to share. localhost is useless to anyone else, so swap in the LAN or Codespaces address. */
   async inviteUrl() {
+    if (STATIC) return `${location.origin}${location.pathname}?room=${this.room}`;
     let base = location.origin;
     if (/^(localhost|127\.|\[::1\]|0\.0\.0\.0)/.test(location.hostname)) {
       try { base = ((await (await fetch('/api/info')).json()) as ServerInfo).best; } catch { /* keep origin */ }

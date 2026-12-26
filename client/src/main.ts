@@ -146,9 +146,16 @@ async function main() {
   });
   net.sock.on('connect', hello);
   if (net.sock.connected) hello();
+  let warnHost = false;
+  net.peer?.on('hosting', (role) => {
+    warnHost = role === 'host';
+    if (role === 'offline') ui.toast('Could not reach the matchmaking service, so invites are off. You can still race the bots.', 7000);
+  });
   net.sock.on('disconnect', () => ui.toast('Connection lost. Reconnecting…', 60000));
   net.sock.io.on('reconnect', () => ui.toast('Back online'));
-  net.sock.on('room', (r) => { room = r; roster = new Map(r.roster.map((x) => [x.id, x])); refresh(); });
+  net.sock.on('room', (r) => { room = r; roster = new Map(r.roster.map((x) => [x.id, x])); refresh();
+    if (warnHost && r.joined + r.watching > 1) { warnHost = false; ui.toast('This room runs in your tab. Keep it open while the others play.', 7000); }
+  });
   net.sock.on('snap', (b) => { sim.receive(b); if (sim.phase !== phase) onPhase(sim.phase, phase); });
   net.sock.on('results', (r) => { results = r; ui.results(r, me()); });
   net.sock.on('chat', (m) => { ui.chatLine(m.name, m.text); if (m.id !== me()) sound.message(); });
