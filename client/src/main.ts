@@ -152,8 +152,9 @@ async function main() {
   if (net.sock.connected) hello();
   let warnHost = false, offline = false, looking = false, met = false;
   const onRole = (role: Role) => {
+    ui.inviteState(role === 'solo' ? 'opening' : role === 'host' ? 'open' : role === 'offline' ? 'stuck' : null);
     if (role === 'blocked') { looking = true; ui.toast('Found the room, but your network blocks the connection. Try another network or a phone hotspot. Still trying…', 60000); return; }
-    if (role === 'offline') ui.toast('No answer from the matchmaking service yet, so friends cannot join. Race the bots while it keeps trying.', 7000);
+    if (role === 'offline') ui.toast('Friends cannot join yet: an ad blocker or this network may be blocking 0.peerjs.com. Race the bots while it keeps trying.', 7000);
     else if (role === 'moving') ui.toast('Found the others. Joining them…', 60000);
     else if (offline && role === 'host') ui.toast('Friends can join you now');
     else if (role === 'host' && net.invited && !met) ui.toast(`Nobody is in room ${net.room} yet, so you are the host.`, 5000);

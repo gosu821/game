@@ -117,6 +117,12 @@ export class UI {
   }
   setQuality(q: Quality) { document.querySelectorAll<HTMLElement>('[data-q]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.q === q))); }
 
+  /** whether friends can get in yet; only the static site has to ask */
+  inviteState(s: 'opening' | 'open' | 'stuck' | null) {
+    const e = $('invite-state'); e.hidden = !s; e.className = s ?? '';
+    e.textContent = s === 'opening' ? 'Opening the room to friends…' : s === 'open' ? 'Friends can join now' : s === 'stuck' ? 'Friends cannot join yet. This browser cannot reach 0.peerjs.com. Still trying…' : '';
+  }
+
   async setInvite(url: string) {
     this.joinUrl = url;
     $('join-url').textContent = url.replace(/^https?:\/\//, '');

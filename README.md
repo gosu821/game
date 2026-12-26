@@ -53,7 +53,13 @@ The site lands in `dist-pages/` and works from any folder, for example `https://
 - Players do not need to be on the same network: the link or the room code is enough.
 - If the host closes the tab, another player takes over within a few seconds and the room returns to the garage.
 - Browsers find each other through the free public PeerJS service. If it is unreachable you can still race the bots. Players in a room can see each other's IP address, as with any direct connection.
-- Very strict office networks can block WebRTC. Use the Wi-Fi or Codespaces setup above in that case.
+- A web page cannot choose a proxy. The browser uses the one set in the operating system.
+
+If a company network blocks the website version, from most to least convenient:
+
+1. Run `npm start` on one office computer and share its `http://10.x.x.x:3000` address. Nothing leaves the building. If browsers use a company proxy, that address must be on its bypass list, and the computer's firewall must allow incoming connections on port 3000.
+2. Use a Codespace. All its traffic is ordinary HTTPS on port 443, so it works through a proxy that allows `app.github.dev`.
+3. Ask IT to allow `0.peerjs.com` on port 443 and UDP to `stun.cloudflare.com:3478` and `stun.l.google.com:19302`.
 
 ## Controls
 

@@ -81,6 +81,9 @@ body:not([data-screen='boot']) #boot { opacity: 0; visibility: hidden; pointer-e
 #entry p { color: var(--dim); font-size: 0.92rem; }
 .entry .invite, .entry .grid-head, .entry #grid-list { display: none; }
 #entry { width: 100%; }
+#invite-state { font-size: 0.86rem; font-weight: 650; margin-bottom: 0.6rem; }
+#invite-state.open::before { content: '✓ '; }
+#invite-state.stuck { color: #a3230c; }
 .grid-head { display: flex; justify-content: space-between; align-items: center; padding: 0.8rem 0.9rem 0.5rem; }
 .stepper { display: flex; align-items: center; gap: 0.35rem; font-size: 0.95rem; }
 .stepper button { width: 26px; height: 26px; background: var(--slab-2); font-weight: 700; }

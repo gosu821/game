@@ -62,6 +62,15 @@ type ClientEnd = End<ServerToClient & Local, ClientToServer>;
 const ANSWER_MS = 15000; // a slow laptop compiling shaders can take ten seconds to open a socket
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/**
+ * A deadline that only counts time in which the page was running. Building the scene can freeze a tab for many
+ * seconds, and a plain setTimeout would then fire ahead of the answer that is already waiting in the queue.
+ */
+function patience(ms: number, f: () => void) {
+  let left = Math.ceil(ms / 1000);
+  const t = setInterval(() => { if (--left <= 0) { clearInterval(t); f(); } }, 1000);
+  return () => clearInterval(t);
+}
 const newId = () => Math.random().toString(36).slice(2);
 
 /** Timers in a worker keep their pace when the host switches to another tab. */
@@ -101,9 +110,9 @@ export class PeerSocket {
     const open = (id: string) => new Promise<PeerType | 'taken' | 'unreachable'>((res) => {
       const p = new Peer(id, opts);
       const fail = (why: 'taken' | 'unreachable') => { p.destroy(); res(why); };
-      const t = setTimeout(() => fail('unreachable'), ANSWER_MS);
-      p.once('open', () => { clearTimeout(t); res(p); });
-      p.once('error', (e) => { clearTimeout(t); fail(e.type === 'unavailable-id' ? 'taken' : 'unreachable'); });
+      const stop = patience(ANSWER_MS, () => fail('unreachable'));
+      p.once('open', () => { stop(); res(p); });
+      p.once('error', (e) => { stop(); fail(e.type === 'unavailable-id' ? 'taken' : 'unreachable'); });
     });
 
     let me: PeerType | null = null;
@@ -113,8 +122,8 @@ export class PeerSocket {
       const got = await open(this.peerId);
       if (got === 'unreachable') {
         misses++;
-        if (own ? misses === 1 : misses >= (this.everOnline ? 4 : 2)) { if (own) this.say('offline'); else own = this.openRoom('offline'); }
-        await wait(own ? 5000 : 1500);
+        if (own ? misses === 2 : misses >= (this.everOnline ? 4 : 2)) { if (own) this.say('offline'); else own = this.openRoom('offline'); }
+        await wait(own && misses > 1 ? 5000 : 1500);
         continue;
       }
       if (got !== 'taken') { if (own) this.say('host'); else own = this.openRoom('host'); this.accept(got, own.hub); return; }
@@ -151,14 +160,14 @@ export class PeerSocket {
     return new Promise<void>((res) => {
       const conn = me.connect(this.peerId, { serialization: 'raw', reliable: true });
       let done = false, opened = false, watch: ReturnType<typeof setInterval> | undefined;
-      const finish = () => { if (done) return; done = true; clearTimeout(t); clearInterval(watch); me.off('error', finish);
+      const finish = () => { if (done) return; done = true; stop(); clearInterval(watch); me.off('error', finish);
         if (!opened && conn.peerConnection?.remoteDescription) this.say('blocked');
         conn.close(); this.down(); res(); };
-      const t = setTimeout(finish, ANSWER_MS);
+      const stop = patience(ANSWER_MS, finish);
       me.on('error', finish); // peer-unavailable: the name is still held, but nobody is there
       conn.on('close', finish); conn.on('error', finish);
       conn.on('open', () => {
-        clearTimeout(t); opened = true;
+        stop(); opened = true;
         const end: ClientEnd = new End(newId(), (f) => { if (conn.open) void conn.send(f); }, 'snap', () => conn.dataChannel?.bufferedAmount ?? 0);
         conn.on('data', (d) => end.receive(d));
         watch = setInterval(() => { if (++end.quiet > 6) finish(); }, 1000);
