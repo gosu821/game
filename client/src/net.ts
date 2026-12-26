@@ -13,13 +13,13 @@ const freshRoom = () => {
   return Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => letters[b % letters.length]).join('');
 };
 
-/** With a server: always talks to the origin that served the page, so LAN IPs, localhost and https://*.app.github.dev all just work. */
+/** With a server: WebSocket first, then plain HTTP for company proxies that refuse WebSockets. Always talks to the origin that served the page, so LAN IPs, localhost and https://*.app.github.dev all just work. */
 export class Net {
   /** came through a link that names a room */
   readonly invited = roomFromUrl() !== '';
   room = roomFromUrl() || (STATIC ? freshRoom() : '');
   readonly peer = STATIC ? new PeerSocket(this.room, this.invited) : null;
-  readonly sock = (this.peer ?? io(window.location.origin, { transports: ['websocket', 'polling'], reconnectionDelay: 500, reconnectionDelayMax: 3000 })) as Socket<ServerToClient, ClientToServer>;
+  readonly sock = (this.peer ?? io(window.location.origin, { transports: ['websocket', 'polling'], tryAllTransports: true, reconnectionDelay: 500, reconnectionDelayMax: 3000 })) as Socket<ServerToClient, ClientToServer>;
   ping = 0;
 
   constructor() {

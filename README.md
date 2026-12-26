@@ -57,7 +57,7 @@ The site lands in `dist-pages/` and works from any folder, for example `https://
 
 If a company network blocks the website version, from most to least convenient:
 
-1. Run `npm start` on one office computer and share its `http://10.x.x.x:3000` address. Nothing leaves the building. If browsers use a company proxy, that address must be on its bypass list, and the computer's firewall must allow incoming connections on port 3000.
+1. Run `npm run pack:office` and copy `release/midnight-apex-office.zip` to one office computer. On Windows it needs no install: unzip, double-click `START-WINDOWS.bat`, share the address. That computer is always the host. Or run `npm start` on one office computer and share its `http://10.x.x.x:3000` address. Nothing leaves the building. If browsers use a company proxy, that address must be on its bypass list, and the computer's firewall must allow incoming connections on port 3000.
 2. Use a Codespace. All its traffic is ordinary HTTPS on port 443, so it works through a proxy that allows `app.github.dev`.
 3. Ask IT to allow `0.peerjs.com` on port 443 and UDP to `stun.cloudflare.com:3478` and `stun.l.google.com:19302`.
 

@@ -25,14 +25,14 @@ export class Hub {
   }
 
   /** Wire up a connection. Call the returned function when it closes. */
-  connect(sock: HubSock): () => void {
+  connect(sock: HubSock, owner = false): () => void {
     let room: Room | null = null;
     sock.on('hello', (code, ack) => {
       if (typeof ack !== 'function') return;
       room?.remove(sock);
       room = this.roomFor(cleanCode(code));
       ack(room.code);
-      room.add(sock);
+      room.add(sock, owner);
     });
     sock.on('join', (p, ack) => {
       if (typeof ack !== 'function') return;

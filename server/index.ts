@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -7,11 +8,13 @@ import express from 'express';
 import { Server } from 'socket.io';
 import type { ClientToServer, ServerInfo, ServerToClient } from '../shared/protocol.ts';
 import { Hub } from './hub.ts';
-import { codespaceUrl, lanAddresses } from './urls.ts';
+import { codespaceUrl, isOwnMachine, lanAddresses, mainAddress } from './urls.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 3000;
 const DEV = process.argv.includes('--dev');
+/** the double-click package from scripts/pack-office.mjs */
+const OFFICE = process.argv.includes('--office');
 
 const app = express();
 app.disable('x-powered-by');
@@ -29,9 +32,9 @@ const hub = new Hub();
 app.get('/healthz', (_req, res) => {
   res.json({ ok: true, uptime: Math.round(process.uptime()), rooms: [...hub.rooms.values()].map((r) => ({ code: r.code, humans: r.humans, connected: r.members.size, phase: r.phaseName })) });
 });
-app.get('/api/info', (_req, res) => {
+app.get('/api/info', async (_req, res) => {
   const cs = codespaceUrl(PORT);
-  const lan = lanAddresses().map((ip) => `http://${ip}:${PORT}`);
+  const lan = lanAddresses(await mainAddress()).map((ip) => `http://${ip}:${PORT}`);
   const urls = cs ? [cs, ...lan] : lan;
   const info: ServerInfo = { urls, best: urls[0] ?? `http://localhost:${PORT}`, codespace: !!cs };
   res.json(info);
@@ -69,7 +72,7 @@ if (DEV) {
   app.get('/{*any}', (_req, res) => { res.sendFile(path.join(dist, 'index.html')); });
 }
 
-io.on('connection', (sock) => { const close = hub.connect(sock); sock.on('disconnect', close); });
+io.on('connection', (sock) => { const close = hub.connect(sock, isOwnMachine(sock.handshake.address, 'x-forwarded-for' in sock.handshake.headers)); sock.on('disconnect', close); });
 setInterval(() => hub.tick(), 5);
 
 http.on('error', (e: NodeJS.ErrnoException) => {
@@ -78,13 +81,18 @@ http.on('error', (e: NodeJS.ErrnoException) => {
   process.exit(1);
 });
 
-http.listen(PORT, '0.0.0.0', () => {
+http.listen(PORT, '0.0.0.0', async () => {
   const cs = codespaceUrl(PORT);
-  const lan = lanAddresses();
+  const lan = lanAddresses(await mainAddress());
   const lines = ['', '  MIDNIGHT APEX is live. Everything runs on one port.', '', `  This machine   http://localhost:${PORT}`];
   lan.forEach((ip, i) => lines.push(`  ${i ? '              ' : 'Office Wi-Fi  '} http://${ip}:${PORT}`));
   if (!lan.length) lines.push('  Office Wi-Fi   no LAN address found');
-  if (cs) {
+  if (OFFICE) {
+    lines.push('', '  Send the Office Wi-Fi address to your team. You are the host.', '  Keep this window open while you play. Close it to stop the game.');
+    const url = `http://localhost:${PORT}`;
+    const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
+    spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+  } else if (cs) {
     lines.push('', `  Codespaces     ${cs}`, '', '  Colleagues cannot open that link until port 3000 is public:', `    gh codespace ports visibility ${PORT}:public -c ${process.env.CODESPACE_NAME}`, `  or: PORTS tab > right-click ${PORT} > Port Visibility > Public`);
   } else {
     lines.push('', `  In GitHub Codespaces: PORTS tab > right-click ${PORT} > Port Visibility > Public,`, '  then share the forwarded https://...app.github.dev address.');

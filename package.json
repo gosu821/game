@@ -12,6 +12,7 @@
     "build": "vite build",
     "build:pages": "vite build --mode pages",
     "start": "vite build && tsx server/index.ts",
+    "pack:office": "vite build && node scripts/pack-office.mjs",
     "serve": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vite build --logLevel warn && tsx --test test/*.test.ts",

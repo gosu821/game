@@ -98,8 +98,9 @@ export class Room {
 
   // ------------------------------------------------------------ membership
 
-  add(sock: Sock) {
-    this.members.set(sock.id, { sock, rank: this.arrivals++, driver: null, chatAt: 0, ping: 0 });
+  /** owner: sits at the machine that runs the game, so they host no matter who came first */
+  add(sock: Sock, owner = false) {
+    this.members.set(sock.id, { sock, rank: this.arrivals++ - (owner ? 1e9 : 0), driver: null, chatAt: 0, ping: 0 });
     sock.emit('room', this.info());
     if (this.phase === Phase.Results) sock.emit('results', this.results);
     this.rosterDirty = true;

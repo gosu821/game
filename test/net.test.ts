@@ -20,8 +20,9 @@ class Client {
   sock: Socket<ServerToClient, ClientToServer>;
   code = ''; id = -1; room: RoomInfo | null = null; snap: Snapshot | null = null;
   snaps = 0; feed: Feed[] = []; results: ResultRow[] = []; chat: string[] = [];
-  constructor() {
-    this.sock = io(base, { transports: ['websocket'], forceNew: true, reconnection: false });
+  /** remote: looks like it came from another machine */
+  constructor(remote = false) {
+    this.sock = io(base, { extraHeaders: remote ? { 'x-forwarded-for': '10.0.0.9' } : undefined, transports: ['websocket'], forceNew: true, reconnection: false });
     this.sock.on('room', (r) => { this.room = r; });
     this.sock.on('snap', (b) => { this.snap = decodeSnapshot(toArrayBuffer(b)); this.snaps++; });
     this.sock.on('feed', (f) => this.feed.push(f));
@@ -37,7 +38,7 @@ class Client {
 const toArrayBuffer = (b: ArrayBuffer | Uint8Array) => (b instanceof ArrayBuffer ? b : (b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer));
 
 const open: Client[] = [];
-const connect = async (room: string) => { const c = new Client(); open.push(c); return c.enter(room); };
+const connect = async (room: string, remote = false) => { const c = new Client(remote); open.push(c); return c.enter(room); };
 
 before(async () => {
   const port = await new Promise<number>((res) => { const s = createServer().listen(0, () => { const p = (s.address() as { port: number }).port; s.close(() => res(p)); }); });
@@ -140,6 +141,16 @@ describe('rooms', { concurrency: true }, () => {
     const back = await connect('boss'); await back.join('Ada', 0, 'k-a');
     await until('the opener is host again after a reload', () => c.room?.host === back.id);
     back.sock.emit('start'); await c.phase(Phase.Race);
+  });
+
+  it('makes the machine that runs the game the host, even when it joins last', async () => {
+    const guest = await connect('owner', true); await guest.join('Guest');
+    await until('guest hosts an empty room', () => guest.room?.host === guest.id);
+    const owner = await connect('owner'); await owner.join('Owner');
+    await until('owner takes over', () => guest.room?.host === owner.id);
+    guest.sock.emit('start'); await sleep(200);
+    assert.equal(guest.snap!.phase, Phase.Lobby);
+    owner.sock.emit('start'); await guest.phase(Phase.Countdown);
   });
 
   it('gives a dropped player their own car back', async () => {
