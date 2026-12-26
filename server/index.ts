@@ -116,7 +116,9 @@ setInterval(() => {
   while (acc >= DT) {
     acc -= DT;
     for (const [code, r] of rooms) {
-      if (!r.members.size) { rooms.delete(code); continue; }
+      // An empty room lingers long enough to survive a reload or a Wi-Fi blip.
+      r.idle = r.members.size ? 0 : r.idle + DT;
+      if (r.idle > 20) { rooms.delete(code); continue; }
       r.step();
     }
   }

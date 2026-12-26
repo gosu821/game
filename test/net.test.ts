@@ -29,7 +29,7 @@ class Client {
     this.sock.on('chat', (m) => this.chat.push(`${m.name}: ${m.text}`));
   }
   async enter(room: string) { this.code = await new Promise((r) => this.sock.emit('hello', room, r)); return this; }
-  async join(name: string, vehicle = 0) { this.id = await new Promise((r) => this.sock.emit('join', { name, vehicle, paint: 1 }, r)); return this.id; }
+  async join(name: string, vehicle = 0, key?: string) { this.id = await new Promise((r) => this.sock.emit('join', { name, vehicle, paint: 1, key }, r)); return this.id; }
   car(id = this.id) { return this.snap?.cars.find((c) => c.id === id); }
   phase(p: Phase, ms?: number) { return until(`phase ${Phase[p]}`, () => this.snap?.phase === p, ms); }
 }
@@ -123,6 +123,18 @@ describe('rooms', { concurrency: true }, () => {
     await until('bot takeover', () => a.room?.roster.find((r) => r.id === late.id)?.bot);
     assert.ok(a.car(late.id), 'their car stays in the race');
     await until('autopilot for a silent tab', () => a.room?.roster.find((r) => r.id === a.id)?.auto);
+  });
+
+  it('gives a dropped player their own car back', async () => {
+    const a = await connect('back'); await a.join('Ada', 2, 'tab-1');
+    a.sock.emit('start'); await a.phase(Phase.Race); await sleep(400);
+    a.sock.disconnect();
+    await sleep(300); // the room is empty now, and must still be there
+    const b = await connect('back');
+    assert.equal(await b.join('Ada', 0, 'tab-1'), a.id);
+    const row = await until('roster', () => b.room?.roster.find((r) => r.id === a.id && !r.bot));
+    assert.equal(row.vehicle, 2);
+    assert.equal((await until('snapshot', () => b.snap)).phase, Phase.Race, 'the race carried on');
   });
 
   it('shrugs off malformed and abusive messages', async () => {

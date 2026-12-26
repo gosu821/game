@@ -28,6 +28,8 @@ const BOT_NAMES = ['Sable', 'Kite', 'Dray', 'Moth', 'Calder', 'Juno', 'Brack', '
 
 interface Driver {
   id: number;
+  /** last human to hold this seat this round */
+  key: string;
   name: string;
   vehicle: number;
   paint: number;
@@ -52,6 +54,8 @@ interface Member { sock: Sock; driver: Driver | null; chatAt: number; ping: numb
 
 export class Room {
   readonly members = new Map<string, Member>();
+  /** seconds with nobody connected */
+  idle = 0;
   private drivers = new Map<number, Driver>();
   private world: World = { cars: [], overtime: false };
   private phase = Phase.Lobby;
@@ -91,7 +95,7 @@ export class Room {
     this.rosterDirty = true;
   }
 
-  join(sock: Sock, p: { name: string; vehicle: number; paint: number }): number {
+  join(sock: Sock, p: { name: string; vehicle: number; paint: number; key?: unknown }): number {
     const m = this.members.get(sock.id);
     if (!m) return -1;
     if (m.driver) { this.look(sock, p); return m.driver.id; }
@@ -99,8 +103,15 @@ export class Room {
 
     const racing = this.phase !== Phase.Lobby && this.phase !== Phase.Results;
     const bots = [...this.drivers.values()].filter((d) => !d.sock).sort((a, b) => this.car(b.id)!.dist - this.car(a.id)!.dist);
+    const key = typeof p.key === 'string' ? p.key.slice(0, 40) : '';
+    const own = racing && key ? bots.find((b) => b.key === key) : undefined;
     let d: Driver;
-    if (racing && bots.length) {
+    if (own) {
+      // Dropped and back: same car, same place, same score.
+      d = own;
+      d.sock = sock;
+      this.dress(d, { ...p, vehicle: d.vehicle });
+    } else if (racing && bots.length) {
       // Drop-in: take the wheel of a mid-pack bot so a late joiner is in the fight at once.
       d = bots[Math.floor(bots.length / 2)];
       d.sock = sock; d.wins = 0; d.takedowns = 0;
@@ -117,6 +128,7 @@ export class Room {
       }
     }
     m.driver = d;
+    d.key = key;
     d.ping = m.ping;
     d.queue.length = 0; d.ack = 0; d.starved = 0; d.auto = false; d.skip = false;
     this.fill();
@@ -167,7 +179,7 @@ export class Room {
     let id = 0;
     while (this.drivers.has(id)) id++;
     const d: Driver = {
-      id, name: '', vehicle: 0, paint: 0, sock, brain: makeBrain(), queue: [], ack: 0, input: { ...NEUTRAL }, starved: 0, auto: false,
+      id, key: '', name: '', vehicle: 0, paint: 0, sock, brain: makeBrain(), queue: [], ack: 0, input: { ...NEUTRAL }, starved: 0, auto: false,
       takedowns: 0, wins: 0, ping: 0, lap: 0, lapClock: 0, bestLap: 0, topSpeed: 0, skip: false,
     };
     this.drivers.set(id, d);
@@ -290,7 +302,7 @@ export class Room {
         this.leader = -1; this.fastest = Infinity;
         for (const d of this.drivers.values()) {
           Object.assign(d, { takedowns: 0, lap: 0, lapClock: 0, bestLap: 0, topSpeed: 0, skip: false });
-          if (!d.sock) d.brain = makeBrain();
+          if (!d.sock) { d.brain = makeBrain(); d.key = ''; }
         }
         break;
       case Phase.Countdown: this.clock = COUNTDOWN_SECONDS; break;

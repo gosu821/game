@@ -194,6 +194,8 @@ export class UI {
     const mine = order.find((c) => c.id === me);
     $('lap').textContent = mine && phase === Phase.Race ? `Lap ${lapOf(mine.dist)}` : '';
     const lead = order[0], live = new Set<number>();
+    // short screens show six rows: the top of the field, and always you
+    const myRank = mine ? order.indexOf(mine) : -1, cut = myRank > 5 ? 5 : 6;
     order.forEach((c, i) => {
       const r = roster.get(c.id); if (!r) return;
       live.add(c.id);
@@ -206,7 +208,8 @@ export class UI {
       const key = `${r.name}|${r.paint}|${r.bot}|${c.id === me}|${r.takedowns}`;
       if (row.key !== key) { row.key = key; row.name.textContent = r.name + (r.takedowns ? `  ✕${r.takedowns}` : ''); row.li.style.setProperty('--c', paintCss(r.paint)); row.li.classList.toggle('bot', r.bot); row.li.classList.toggle('me', c.id === me); }
       row.pos.textContent = String(i + 1);
-      row.li.style.transform = `translateY(${i * (row.li.offsetHeight + 1)}px)`;
+      row.li.style.setProperty('--y', String(i)); row.li.style.setProperty('--short', String(Math.min(i, 5)));
+      row.li.classList.toggle('far', i >= cut && c.id !== me);
       row.li.classList.toggle('out', c.wreck > 0);
       const v = Math.max(25, Math.hypot(c.vx, c.vz));
       row.gap.textContent = c.wreck > 0 ? 'Wrecked' : phase !== Phase.Race ? '' : i === 0 ? 'Leader' : lead.dist - c.dist > track.length ? `+${Math.floor((lead.dist - c.dist) / track.length)} lap` : `+${((lead.dist - c.dist) / v).toFixed(1)}`;

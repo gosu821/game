@@ -1,1 +1,107 @@
-# game
+# Midnight Apex
+
+Multiplayer street racing in the browser, for 2 to 16 people and as many bots as you like. Everyone joins from one URL. There is nothing to install on their side.
+
+A round goes: garage, short intro, three minutes of racing, slow-motion finish, rematch. Slipstream, drift and near-contact fill your nitro. Push a rival into the wall for a takedown.
+
+## Run it
+
+Node 20.19 or newer.
+
+```bash
+npm install
+```
+
+```bash
+npm start
+```
+
+This builds the client and serves the page, the API and the WebSocket on port 3000. The terminal prints every address people can use.
+
+### Playing over office Wi-Fi
+
+Share the `Office Wi-Fi` address from the terminal, or use **Copy join link** or the QR code in the game. If colleagues cannot connect, the host's firewall is probably blocking incoming connections to Node on port 3000. Guest networks often block device-to-device traffic too, and then a Codespace is the easier route.
+
+### Playing from GitHub Codespaces
+
+Run `npm start`, then make the port public. Until you do, only you can open the link.
+
+- **PORTS** tab, right-click **3000**, **Port Visibility**, **Public**
+- or in the terminal:
+
+```bash
+gh codespace ports visibility 3000:public -c "$CODESPACE_NAME"
+```
+
+Some organisations disable public ports. In that case choose **Private to Organization**.
+
+### Rooms
+
+`?room=NAME` opens a separate room. Without it everyone lands in the same one. A 17th person is sent to an overflow room.
+
+## Controls
+
+| Action | Keyboard | Gamepad |
+| --- | --- | --- |
+| Drive | `W A S D` or arrows | Triggers and left stick |
+| Nitro | `Shift` | A |
+| Drift | `Space` | B or X |
+| Look back | `Q` | Bumper |
+| Camera | `C` | Y |
+| Chat, emotes | `Enter`, `1` to `6` | |
+| Menu | `Esc` | |
+
+Phones and tablets get on-screen buttons and accelerate by themselves.
+
+## Graphics quality
+
+Switch at any time in the garage or the menu.
+
+- **Office Laptop Smooth**: direct rendering with all materials, wet reflections and car lights. Resolution scales down automatically if the frame rate drops.
+- **Cinematic Ultra**: adds N8AO ambient occlusion, mipmap bloom, speed-based chromatic aberration and lens blur, vignette, film grain, light cones in the rain and denser particles.
+
+The first visit picks one based on the graphics card.
+
+## Higgsfield cinematics
+
+The game looks for five optional files in `public/assets/higgsfield/`. Whatever is missing is replaced by a live shader or an in-engine camera move, so it always works.
+
+| Slot | Where it appears |
+| --- | --- |
+| `intro` | Letterboxed cutscene before the countdown |
+| `victory` | Letterboxed cutscene over the slow-motion finish |
+| `billboard` | LED wall at the end of the main straight (shows live standings otherwise) |
+| `monolith` | 96 m hologram in the harbour |
+| `skyline` | Horizon behind the far shore |
+
+**By hand:** use the prompts in [HIGGSFIELD_PROMPTS.md](HIGGSFIELD_PROMPTS.md), then register each file:
+
+```bash
+npm run assets -- --register intro=~/Downloads/clip.mp4
+```
+
+**With an API key:** copy `.env.example` to `.env`, fill in the key, and run `npm run assets`. This spends Higgsfield credits. Add `-- --dry-run` to see the requests without sending them.
+
+New files show up on the next page load. No rebuild needed.
+
+## Development
+
+```bash
+npm run dev
+```
+
+Same port, with hot reload. `npm test` runs the simulation and network tests, `npm run typecheck` checks types.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `PORT` | 3000 | |
+| `ROUND_SECONDS` | 180 | Handy for testing the finish |
+| `INTRO_SECONDS` | 7 | |
+
+### How it fits together
+
+- `shared/`: track, car physics and wire format. The same code runs on both sides.
+- `server/`: Express and Socket.io on one HTTP server bound to `0.0.0.0`. The simulation is authoritative at 60 Hz and sends binary snapshots at 30 Hz.
+- `client/`: Three.js renderer, WebAudio synthesis and UI. Every texture, model and sound is generated in code.
+
+Clients send inputs, never positions. Each client applies its own input at once. When a snapshot arrives it rewinds to the server state, replays the inputs the server has not seen yet, and blends any difference away. If someone's connection drops, a bot drives their car until they are back.

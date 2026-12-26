@@ -120,7 +120,7 @@ export class Stage {
     const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1.05, luminanceSmoothing: 0.35, intensity: 0.85, radius: 0.72, levels: 7 });
     const vignette = new VignetteEffect({ offset: 0.28, darkness: 0.58 });
     const grain = new NoiseEffect({ blendFunction: BlendFunction.OVERLAY, premultiply: false });
-    grain.blendMode.opacity.value = 0.11;
+    grain.blendMode.opacity.value = 0.13;
     c.addPass(new EffectPass(this.camera, bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), vignette, grain));
     c.addPass(new EffectPass(this.camera, new SMAAEffect({ preset: SMAAPreset.HIGH })));
     this.composer = c;

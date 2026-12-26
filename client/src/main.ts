@@ -20,6 +20,8 @@ import { Sim, type Pose } from './sim.ts';
 import { UI, paintCss } from './ui/ui.ts';
 
 const debug = new URLSearchParams(location.search).has('debug');
+const tabKey = sessionStorage.getItem('apex.key') ?? Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+sessionStorage.setItem('apex.key', tabKey);
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0));
 
 /** Instanced additive sprites for lamp halos, headlights and tail lights. */
@@ -59,7 +61,7 @@ async function main() {
 
   const me = () => sim.me;
   const look = () => ({ name: ui.name, vehicle: ui.vehicle, paint: ui.paint });
-  const join = () => { sound.unlock(); net.sock.emit('join', look(), (id) => { if (id < 0) { ui.toast('This room is full. Try again in a moment.'); return; } sim.setMe(id); wanted = true; garage = false; rig.cut(); refresh(); }); };
+  const join = () => { sound.unlock(); net.sock.emit('join', { ...look(), key: tabKey }, (id) => { if (id < 0) { ui.toast('This room is full. Try again in a moment.'); return; } sim.setMe(id); wanted = true; garage = false; rig.cut(); refresh(); }); };
   const ui = new UI({
     look: () => { showView.setVehicle(ui.vehicle); showView.setPaint(ui.paint); if (me() >= 0) net.sock.emit('look', look()); },
     join,

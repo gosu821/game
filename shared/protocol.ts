@@ -52,7 +52,8 @@ export interface ServerToClient {
 
 export interface ClientToServer {
   hello: (room: string, ack: (code: string) => void) => void;
-  join: (p: { name: string; vehicle: number; paint: number }, ack: (id: number) => void) => void;
+  /** key: random per tab, so a dropped connection gets its own car back */
+  join: (p: { name: string; vehicle: number; paint: number; key?: string }, ack: (id: number) => void) => void;
   look: (p: { name: string; vehicle: number; paint: number }) => void;
   leaveGrid: () => void;
   start: () => void;
