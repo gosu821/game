@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "note": "Drop a clip here under the listed file name and it is used on the next page load. Missing files fall back to live shaders.",
+  "slots": {
+    "intro": { "file": "intro.mp4", "use": "Letterboxed cutscene before the countdown" },
+    "victory": { "file": "victory.mp4", "use": "Letterboxed cutscene over the slow-motion finish" },
+    "billboard": { "file": "billboard.mp4", "use": "LED wall at the end of the main straight" },
+    "monolith": { "file": "monolith.mp4", "use": "96 m hologram in the harbour" },
+    "skyline": { "file": "skyline.jpg", "use": "Horizon vista behind the far shore" }
+  }
+}
