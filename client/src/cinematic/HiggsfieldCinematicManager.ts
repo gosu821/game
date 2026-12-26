@@ -71,7 +71,7 @@ const FRAG: Record<ScreenSlot, string> = {
     vec3 c = vec3(0.45, 0.62, 1.0) * fl * exp(-pow((uv.x - at_) * 7.0, 2.0)) * cloud * smoothstep(0.1, 0.6, uv.y) * 1.8;
     c += vec3(0.12, 0.05, 0.02) * rain * smoothstep(0.75, 0.0, uv.y) * 0.5;
     float a = uMix * smoothstep(0.0, 0.08, uv.x) * smoothstep(1.0, 0.92, uv.x) * smoothstep(1.0, 0.55, uv.y);
-    c = mix(c * smoothstep(1.0, 0.7, uv.y), plate(uv) * 0.7, a);
+    c = mix(c * smoothstep(1.0, 0.7, uv.y), plate(vec2(1.0 - uv.x, uv.y)) * 0.7, a);
     gl_FragColor = vec4(c * uGain, max(a, 0.0)); ${TAIL} }`,
 };
 
@@ -115,13 +115,13 @@ export class HiggsfieldCinematicManager {
   private token = 0;
   private onSkip: (() => void) | null = null;
   private board: { canvas: HTMLCanvasElement; tex: THREE.CanvasTexture; key: string };
-  muted = false;
+  volume = 1;
 
   constructor(meshes: Record<ScreenSlot, THREE.Mesh>) {
     const canvas = document.createElement('canvas');
     canvas.width = 1024; canvas.height = 432;
     const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
-    this.board = { canvas, tex, key: '' };
+    this.board = { canvas, tex, key: 'undrawn' };
     const blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); blank.needsUpdate = true;
     for (const slot of Object.keys(meshes) as ScreenSlot[]) {
       const mat = new THREE.ShaderMaterial({
@@ -203,22 +203,24 @@ export class HiggsfieldCinematicManager {
     kicker.textContent = o.kicker; title.textContent = o.title;
     root.classList.add('on');
     root.classList.remove('has-video');
-    skip.hidden = !o.onSkip;
-    this.onSkip = o.onSkip ? () => { this.fadeVideo(); skip.hidden = true; o.onSkip!(); } : null;
     const url = this.url(slot);
+    // With no server-side skip (the finish), skipping a clip just reveals the live camera underneath.
+    skip.hidden = !o.onSkip && !url;
+    this.onSkip = skip.hidden ? null : () => { this.fadeVideo(); skip.hidden = true; o.onSkip?.(); };
     if (url) {
-      video.src = url; video.muted = this.muted; video.currentTime = 0;
+      video.src = url; video.muted = this.volume === 0; video.volume = this.volume; video.currentTime = 0;
       const fallbackMuted = () => { video.muted = true; return video.play(); };
       video.play().catch(fallbackMuted).then(() => { if (my === this.token) root.classList.add('has-video'); }).catch(() => {});
       video.onended = video.onerror = () => { if (my === this.token) this.fadeVideo(); };
     }
     // leave a beat for the cross-fade before the phase ends
-    this.cutTimer = window.setTimeout(() => { if (my === this.token) this.fadeVideo(); }, Math.max(0, o.seconds - 1.1) * 1000);
+    this.cutTimer = window.setTimeout(() => { if (my === this.token) { this.fadeVideo(); if (!o.onSkip) skip.hidden = true; } }, Math.max(0, o.seconds - 1.1) * 1000);
   }
 
   private fadeVideo() {
     const { root, video } = this.el;
     root.classList.remove('has-video');
+    video.onended = video.onerror = null;
     const my = this.token;
     setTimeout(() => { if (my === this.token) { video.pause(); video.removeAttribute('src'); video.load(); } }, 900);
   }

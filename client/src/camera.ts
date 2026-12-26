@@ -99,11 +99,11 @@ export class CameraRig {
   hero(p: Pose, dt: number, t: number, slow: boolean) {
     this.orbit += dt * (slow ? 0.34 : 0.16);
     const a = p.yaw + 0.5 + this.orbit * 1.0;
-    const d = slow ? lerp(7.4, 4.3, smooth(0, 1, t)) : 8.6;
+    const d = slow ? lerp(7.6, 5.4, smooth(0, 1, t)) : 8.6;
     this.pos.set(p.pos.x + Math.sin(a) * d, p.pos.y + (slow ? lerp(1.9, 0.62, smooth(0, 1, t)) : 2.1), p.pos.z + Math.cos(a) * d);
     this.keepInside(p.car.i);
     this.look.set(p.pos.x, p.pos.y + 0.55, p.pos.z);
-    this.finish(slow ? lerp(48, 34, t) : 44, dt, 0, slow ? 0.05 : 0);
+    this.finish(slow ? lerp(48, 37, t) : 44, dt, 0, slow ? 0.05 : 0);
   }
   heroStart() { this.orbit = 0; }
 

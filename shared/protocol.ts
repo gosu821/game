@@ -44,7 +44,6 @@ export interface ServerInfo { urls: string[]; best: string; codespace: boolean }
 export interface ServerToClient {
   room: (info: RoomInfo) => void;
   snap: (buf: ArrayBuffer) => void;
-  you: (id: number) => void;
   feed: (f: Feed) => void;
   chat: (m: { id: number; name: string; text: string }) => void;
   emote: (m: { id: number; e: number }) => void;

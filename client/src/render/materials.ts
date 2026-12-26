@@ -55,7 +55,7 @@ export function trackLit(mat: THREE.MeshStandardMaterial, opts: { surface?: stri
           float rL = mix(max(roughnessFactor, 0.55), roughnessFactor, smoothstep(0.3, 0.8, Nw.y));
           trackLights(p, vec3(dot(Nw, tT), dot(Nw, tR), Nw.y), vec3(dot(Rw, tT), dot(Rw, tR), Rw.y), vT.w, rL, d1, s1);
           carLights(vW, Nw, Rw, rL, d2, s2);
-          float fr = 0.04 + 0.96 * pow(1.0 - clamp(dot(-Vw, Nw), 0.0, 1.0), 5.0);
+          float fr = 0.04 + mix(0.96, 0.07, smoothstep(0.34, 0.6, rL)) * pow(1.0 - clamp(dot(-Vw, Nw), 0.0, 1.0), 5.0);
           fr = mix(fr, 1.0, metalnessFactor * 0.6);
           reflectedLight.directDiffuse += (d1 + d2) * diffuseColor.rgb * 0.318;
           reflectedLight.directSpecular += (s1 + s2) * fr * sheen;

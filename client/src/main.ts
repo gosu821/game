@@ -71,7 +71,7 @@ async function main() {
     chat: (t) => net.sock.emit('chat', t),
     emote: (i) => net.sock.emit('emote', i),
     quality: (q) => setQuality(q, true),
-    volume: (v) => sound.setVolume(v),
+    volume: (v) => { sound.setVolume(v); cine.volume = v; },
     hover: () => sound.hover(), click: () => { sound.unlock(); sound.click(); },
   });
   await document.fonts.load('italic 800 40px "Saira Variable"').catch(() => {});
@@ -90,6 +90,7 @@ async function main() {
   stage.ultraOnly.push(...side.ultraOnly, ...city.ultraOnly);
   const rig = new CameraRig(camera);
   const cine = new HiggsfieldCinematicManager(city.screens);
+  cine.volume = sound.volume;
   void cine.load();
   controls.bindTouch(document.getElementById('touch')!);
 

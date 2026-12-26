@@ -1,0 +1,43 @@
+{
+  "look": "Photoreal cinematic night street race at a storm-soaked harbour circuit called Blackwater. Blue-hour sky almost gone to slate, a thin ember-orange afterglow on the horizon over the water, sodium-amber street lamps, ice-white headlights, thin signal-red tail lights. Rain-wet black asphalt with long vertical light streaks, weathered concrete barriers with a glowing LED strip along the top. Low, wide, unbranded sports cars in near-black paint beaded with rain. Shot on ARRI Alexa 35, anamorphic lenses, natural film grain, restrained contrast, deep but readable blacks.",
+  "avoid": "No text, no logos, no watermark, no people's faces, no daylight, no neon pink or purple, no cartoon or video-game look.",
+  "shots": [
+    {
+      "slot": "intro", "file": "intro.mp4", "kind": "video", "title": "Intro cutscene",
+      "camera": ["FPV Drone", "Crash Zoom", "Low-Angle Dolly"], "lens": "24mm anamorphic, T2.8, 180-degree shutter",
+      "seconds": 6, "aspect": "21:9", "resolution": "1080p",
+      "prompt": "FPV drone shot racing low over black harbour water toward the city, lifts over a concrete barrier and threads under a steel start gantry hung with five red lamps. Crash zoom down onto a grid of idling sports cars, steam and exhaust lifting off wet asphalt, rain crossing the headlight beams. The camera swings around the last car and settles into a low-angle dolly directly behind it, centred on its thin red tail light, 60 cm off the ground, looking down the straight.",
+      "why": "The last second must hold a steady, centred view from behind one car: that is exactly where the live chase camera is waiting when the clip fades out."
+    },
+    {
+      "slot": "victory", "file": "victory.mp4", "kind": "video", "title": "Victory cutscene",
+      "camera": ["Bullet Time", "Low-Angle Dolly"], "lens": "40mm anamorphic, T2, overcranked 120 fps",
+      "seconds": 5, "aspect": "21:9", "resolution": "1080p",
+      "prompt": "Bullet time orbit around a near-black sports car crossing the finish line at speed, frozen crown of spray hanging off all four tyres, individual raindrops suspended and lit amber from behind, orange sparks trailing from the floor. Time creeps forward as the camera sinks into a low-angle dolly at bumper height and drifts to the front three-quarter of the car, headlights flaring softly across the lens.",
+      "why": "Ends low at the front three-quarter, which is where the live slow-motion orbit finishes."
+    },
+    {
+      "slot": "billboard", "file": "billboard.mp4", "kind": "video", "title": "LED wall at the end of the main straight",
+      "camera": ["FPV Drone", "Whip Pan"], "lens": "18mm spherical, T4",
+      "seconds": 6, "aspect": "21:9", "resolution": "720p",
+      "prompt": "Side-on tracking shot at wheel height beside a near-black race car at 300 km/h through a rain-wet tunnel, white ceiling lights strobing across the bodywork, wheels blurred, orange sparks from the floor. Constant speed and constant framing from first frame to last so it loops without a visible cut.",
+      "why": "Plays in-world on a 2.37:1 LED wall seen at speed, so it needs one big readable shape and a clean loop."
+    },
+    {
+      "slot": "monolith", "file": "monolith.mp4", "kind": "video", "title": "96 m hologram over the harbour",
+      "look": "Crisp emissive line work with a soft halo, fine film grain, true black everywhere else.",
+      "camera": ["360 Orbit"], "lens": "85mm spherical, T5.6, locked height",
+      "seconds": 6, "aspect": "9:16", "resolution": "720p",
+      "prompt": "A tall translucent hologram of a sports car standing on its tail and rotating slowly about the vertical axis, drawn in fine amber wireframe with ice-blue scan rings travelling upward, on a pure black background. Steady 360 orbit at constant speed, loops without a visible cut. Nothing else in frame.",
+      "why": "Blended additively, so pure black becomes transparent. Anything brighter than black in the background will show as a grey box."
+    },
+    {
+      "slot": "skyline", "file": "skyline.jpg", "kind": "image", "title": "Horizon vista behind the far shore",
+      "look": "Photoreal matte-plate realism, natural film grain, restrained contrast, sparse sodium-amber lamps and a few red aircraft-warning lights in the far distance. No vehicles, no road, no foreground.",
+      "camera": ["Static"], "lens": "35mm spherical, T8, tripod",
+      "aspect": "21:9", "resolution": "2k",
+      "prompt": "Wide static vista across a black harbour at the end of blue hour: distant container cranes and a low skyline in silhouette, one narrow band of ember-orange afterglow along the horizon, heavy slate storm cloud above, soft curtains of rain far out over the water. Horizon level at the lower third, empty dark sky in the top quarter.",
+      "why": "The top and both sides fade into the procedural sky, so keep them dark and uneventful."
+    }
+  ]
+}

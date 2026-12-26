@@ -13,7 +13,7 @@
     "start": "vite build && tsx server/index.ts",
     "serve": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/*.test.ts",
+    "test": "vite build --logLevel warn && tsx --test test/*.test.ts",
     "assets": "node scripts/generate-higgsfield.mjs"
   },
   "dependencies": {

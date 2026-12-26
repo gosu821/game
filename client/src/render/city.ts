@@ -67,7 +67,7 @@ export function buildCity(tex: Textures): City {
     if (c < Math.max(w, d) * 0.72 + 7) continue;
     if (px > 40 && px < 205 && pz > 150 && pz < 300) continue; // container yard
     if (px < -12 && px > -62 && pz > -120 && pz < 90) continue; // grandstand
-    if (r() < 0.13) continue;
+    if (r() < 0.13 || (Math.abs(px - 14) < 50 && pz > 215 && pz < 410)) continue; // sightline to the LED wall
     const far = Math.min(1, Math.max(0, (c - 12) / 180));
     const h = 11 + r() * 17 + far * (30 + r() * r() * 210) + (r() > 0.93 ? 60 : 0) * (c > 24 ? 1 : 0);
     tower(px, pz, w, d, h, (r() - 0.5) * 0.12, 0.25 + r() * 0.75);
@@ -190,7 +190,7 @@ export function buildCity(tex: Textures): City {
     g.add(back, lm, billboard);
     // square-on at the end of the main straight
     const s = track.at(track.nearestS(20, 235));
-    g.position.set(s.x - 4, 31, 392);
+    g.position.set(s.x - 1, 35, 392); g.scale.setScalar(1.3);
     g.rotation.y = Math.PI - 0.02;
     group.add(g);
   }

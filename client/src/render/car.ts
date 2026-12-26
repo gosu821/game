@@ -205,9 +205,9 @@ function buildCar(sh: Shape): CarGeo {
     trim.push(box(0.016, 0.06, 0.24, s * nw * 0.98, 0.22, L2 - 0.11 + sh.splitter * 0.4));
     trim.push(box(0.05, 0.07, sh.wheelbase - Ra * 2 + 0.04, s * (halfW(0) - sh.tuck * 0.6), 0.15, 0.06));
     // side intake behind the door
-    for (const k of [0, 1, 2]) trim.push(box(0.03, 0.026, 0.4 - k * 0.05, s * (halfW(zr + 0.72) - 0.012), 0.44 + k * 0.055, zr + 0.74 + k * 0.03));
+    for (const k of [0, 1, 2]) trim.push(box(0.03, 0.026, 0.4 - k * 0.05, s * (halfW(zr + 0.72) + 0.006), 0.44 + k * 0.055, zr + 0.74 + k * 0.03));
     // mirrors
-    paint.push(strip(new THREE.SphereGeometry(1, 14, 10).scale(0.1, 0.052, 0.062).translate(s * (sh.cabin + 0.21), belt(sh.cowl - 0.3) + 0.11, sh.cowl - 0.3)));
+    paint.push(strip(new THREE.SphereGeometry(1, 14, 10).scale(0.09, 0.05, 0.095).translate(s * (sh.cabin + 0.21), belt(sh.cowl - 0.3) + 0.11, sh.cowl - 0.3)));
     trim.push(box(0.15, 0.018, 0.04, s * (sh.cabin + 0.11), belt(sh.cowl - 0.3) + 0.06, sh.cowl - 0.29, 0, 0, s * 0.35));
   }
   // front intakes
