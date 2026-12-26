@@ -99,7 +99,7 @@ export function drive(c: Car, w: World, brain: BotBrain, dt: number, out: Input,
 
   pursue(c, lat, course, near !== null && brain.jump);
   const spec = VEHICLES[c.vehicle];
-  const target = safeSpeed(c, spec.grip * DRIFT_GRIP * 0.86 * skill * skill, v);
+  const target = safeSpeed(c, spec.grip * DRIFT_GRIP * 0.72 * skill * skill, v);
 
   // Slide when the bend asks for more than the tyres have.
   const sliding = c.drift !== 0;

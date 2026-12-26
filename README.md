@@ -72,7 +72,7 @@ If a company network blocks the website version, from most to least convenient:
 | Look back / camera | `Q` / `C` | Bumper / Y |
 | Chat / emotes / menu | `Enter` / `1`–`6` / `Esc` | |
 
-The car accelerates by itself. Under Menu you can pick **Manual steering** or **Auto-steer** (follows the road; you pick the line and time the drifts and nitro).
+The car accelerates by itself and brakes for the hairpins. Let go of the wheel and it straightens along the road. In a bend, holding drift is enough: the car slides round it, and steering moves you across the road. Under Menu you can pick **Manual steering** or **Auto-steer** (follows the road; you pick the line and time the drifts and nitro).
 
 **Nitro grades**, by how you press:
 

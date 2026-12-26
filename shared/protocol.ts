@@ -76,8 +76,8 @@ export const QUICK_CHAT = ['Behind you.', 'Nice move!', 'That was on purpose.', 
 // then per car: u8 id, u8 vehicle, u8 flags, i8 steer, 6 bytes of driving state, f32 x F,
 // and four more f32 while it is off the ground
 
-/** Bump when the layout below changes. Two builds that disagree must not read each other's bytes. */
-export const WIRE = 2;
+/** Bump when the layout below or the driving model changes. Two builds that disagree must not read each other's bytes. */
+export const WIRE = 3;
 const HEADER = 20;
 const F = 13;
 const CAR_BYTES = 10 + F * 4;

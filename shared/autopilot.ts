@@ -1,6 +1,7 @@
 import { clamp, wrapPi } from './math.ts';
-import { driftRate, maxYawRate, speedOf, type Car } from './physics.ts';
+import { DRIFT_GRIP, driftRate, maxYawRate, speedOf, type Car } from './physics.ts';
 import { track, type TrackSample } from './track.ts';
+import { VEHICLES } from './vehicles.ts';
 
 const f = {} as TrackSample;
 
@@ -27,9 +28,45 @@ export function pursue(c: Car, lat: number, out: Course, precise = false): Cours
   const full = Math.max(maxYawRate(c, v), 0.05), dir = c.drift || Math.sign(right) || 1;
   out.steer = clamp((right * 1.15) / full, -1, 1);
   // driftRate is linear in `into`: solve it for the turn we need
-  const lo = driftRate(c, v, 0), hi = driftRate(c, v, 1);
+  const lo = driftRate(c, v, dir, 0), hi = driftRate(c, v, dir, 1);
   out.slideSteer = clamp((right * dir - lo) / (hi - lo), -1, 1) * dir;
   out.demand = Math.abs(right) / full;
   out.off = alpha;
   return out;
+}
+
+/**
+ * What the wheel does when a manual driver lets go: hold the car parallel to the road. It never picks a
+ * lane, and any steering key overrides it.
+ */
+export function selfCentre(c: Car) {
+  const v = speedOf(c);
+  if (v < 12 || c.wreck > 0 || c.air > 0 || c.spin > 0 || c.drift !== 0) return 0;
+  const g = track.at(c.s + v * 0.1, f), off = wrapPi(c.yaw - g.yaw);
+  if (Math.abs(off) > 1) return 0;
+  return clamp((g.k * v + off * 5) / maxYawRate(c, v), -1, 1);
+}
+
+/** Slow the car for a hairpin that not even a slide would hold. Every other bend is left to the driver. */
+export function cornerBrake(c: Car) {
+  const v = speedOf(c), grip = VEHICLES[c.vehicle].grip * DRIFT_GRIP * 0.95;
+  if (v < 30 || c.air > 0 || c.spin > 0 || c.wreck > 0) return 0;
+  for (let d = 4; d < (v * v) / 76 + 8; d += 6) {
+    const k = Math.abs(track.at(c.s + d, f).k);
+    if (k > 0.02 && v * v > grip / k + 76 * d) return 1;
+  }
+  return 0;
+}
+
+/**
+ * Manual steering with a safety net: the driver's key counts in full until the car is about to run out of
+ * road on that side, then it fades to straightening up. Ramming a rival into a wall still works.
+ */
+export function assistSteer(c: Car, steer: number, held: number) {
+  if (c.drift !== 0) return steer;
+  const centre = selfCentre(c);
+  if (held === 0) return clamp(steer + centre, -1, 1);
+  const g = track.samples[c.i], across = -speedOf(c) * Math.sin(wrapPi(Math.atan2(c.vx, c.vz) - g.yaw)) * held;
+  const room = g.hw - 2.4 - c.lat * held, ease = clamp((across - Math.max(0, room) * 1.9) / 7, 0, 1);
+  return speedOf(c) < 12 ? steer : clamp(steer * (1 - ease) + centre * ease, -1, 1);
 }

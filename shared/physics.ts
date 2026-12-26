@@ -107,8 +107,11 @@ const GRAVITY = 19;
 const GRADE: Record<Burn, readonly [number, number, number]> = {
   [Burn.Off]: [1, 1, 0], [Burn.Steady]: [1.16, 1.7, 19], [Burn.Perfect]: [1.27, 2.7, 21], [Burn.Double]: [1.2, 2.3, 30], [Burn.Shock]: [1.36, 4.6, 40],
 };
-/** sliding turns this much harder than gripping */
-export const DRIFT_GRIP = 2;
+/** how hard full lock turns the car, and how hard a slide can, in units of the car's grip */
+export const STEER_GRIP = 1.75;
+export const DRIFT_GRIP = 2.9;
+/** a held drift button only brakes after this many ticks without a slide, so pressing it just before steering costs nothing */
+const BRAKE_DELAY = 12;
 
 export function makeCar(id: number, vehicle: number): Car {
   return {
@@ -155,11 +158,29 @@ export const speedOf = (c: Car) => Math.hypot(c.vx, c.vz);
 
 /** Yaw rate at full lock for the current speed. Bots invert this to steer. */
 export function maxYawRate(c: Car, v: number) {
-  return Math.min((VEHICLES[c.vehicle].grip * 1.1) / Math.max(v, 6), 2.1 * clamp(v / 7, 0, 1));
+  return Math.min((VEHICLES[c.vehicle].grip * STEER_GRIP) / Math.max(v, 6), 2.1 * clamp(v / 7, 0, 1));
 }
-/** How fast a slide turns: `into` is steering toward (1) or against (-1) the corner. */
-export const driftRate = (c: Car, v: number, into: number) =>
-  Math.min((VEHICLES[c.vehicle].grip * DRIFT_GRIP) / Math.max(v, 10), 2.3) * (0.6 + 0.5 * into);
+/**
+ * How fast a slide in direction `dir` turns. Left alone it follows the bend of the road; `into` is
+ * steering toward (1) or against (-1) the corner and moves the car across the road from there.
+ */
+export function driftRate(c: Car, v: number, dir: number, into: number) {
+  const cap = Math.min((VEHICLES[c.vehicle].grip * DRIFT_GRIP) / Math.max(v, 10), 2.6);
+  return clamp(track.samples[c.i].k * dir * v, 0, cap * 0.75) + cap * (0.05 + 0.56 * into);
+}
+
+/** A slide eases off as it nears a wall, so holding the corner key hugs the inside instead of hitting it. */
+function rail(c: Car, fr: TrackSample, head: number, v: number) {
+  const across = -v * Math.sin(wrapPi(head - fr.yaw)), lim = fr.hw - 3; // m/s toward the right-hand wall
+  const over = across > 0 ? Math.max(0, across - Math.max(0, lim - c.lat) * 2.4) : Math.min(0, across + Math.max(0, lim + c.lat) * 2.4);
+  return clamp((-over * 15) / Math.max(v, 10), -2, 2);
+}
+
+/** The way the road bends just ahead: 1 right, -1 left, 0 for as good as straight. */
+function bend(c: Car, v: number) {
+  const k = track.at(c.s + v * 0.35, frame).k;
+  return Math.abs(k) < 0.0022 ? 0 : k > 0 ? 1 : -1;
+}
 
 /** Anything touched right now is knocked down. */
 export const ramming = (c: Car) => c.burn === Burn.Shock || c.spin > 0 || (c.air > 0.35 && c.vh < -2);
@@ -237,7 +258,8 @@ function triggers(c: Car, w: World, v: number, sink?: Sink) {
   }
   if (c.air > 0 || c.spin > 0 || !inp.drift || v < 13) c.drift = 0;
   else if (c.drift === 0) {
-    if (c.burn === Burn.Off && Math.abs(inp.steer) > 0.12 && v > 16) c.drift = inp.steer > 0 ? 1 : -1;
+    // The button alone is enough in a bend; on a straight, steering picks the side.
+    if (c.burn === Burn.Off && v > 14) c.drift = Math.abs(inp.steer) > 0.05 ? (inp.steer > 0 ? 1 : -1) : bend(c, v);
   } else if (inp.steer * c.drift < -0.6 && Math.abs(wrapPi(Math.atan2(c.vx, c.vz) - c.yaw)) < 0.3) c.drift = c.drift > 0 ? -1 : 1;
 }
 
@@ -307,10 +329,10 @@ function stepCar(c: Car, w: World, lead: number, dt: number, sink?: Sink) {
     else if (c.spin > 0) { head -= inp.steer * maxYawRate(c, v) * 0.9 * dt; v -= v * 0.1 * dt; }
     else {
       const into = inp.steer * c.drift;
-      head -= c.drift * driftRate(c, v, into) * dt;
-      slide = 0.4 + 0.2 * into;
+      head -= (c.drift * driftRate(c, v, c.drift, into) + rail(c, fr, head, v)) * dt;
+      slide = 0.52 + 0.2 * into;
       nose = head - c.drift * slide;
-      v -= 5 * slide * dt;
+      v -= (3 * slide + inp.brake * 34) * dt;
     }
     if (c.spin > 0) {
       c.spin--;
@@ -319,7 +341,7 @@ function stepCar(c: Car, w: World, lead: number, dt: number, sink?: Sink) {
       if (c.spin === 0) sink?.spun?.(c, addNitro(c, 35)); // same call on both sides, so the charge always matches
     }
     const was = c.yaw;
-    c.yaw = wrapPi(c.yaw + wrapPi(nose - c.yaw) * damp(c.spin > 0 ? 24 : airborne ? 4 : 8.5, dt));
+    c.yaw = wrapPi(c.yaw + wrapPi(nose - c.yaw) * damp(c.spin > 0 ? 24 : airborne ? 4 : 11, dt));
     c.yr = clamp(wrapPi(c.yaw - was) / dt, -3, 3);
     v -= airborne ? 0 : 9.8 * fr.slope * (Math.sin(head) * fr.tx + Math.cos(head) * fr.tz) * dt;
     c.vx = Math.sin(head) * v; c.vz = Math.cos(head) * v;
@@ -328,7 +350,7 @@ function stepCar(c: Car, w: World, lead: number, dt: number, sink?: Sink) {
     let vl = c.vx * rx + c.vz * rz;
     vf = thrust(vf);
     // The drift button doubles as the brake when there is no corner to slide through.
-    const brake = Math.max(inp.brake, inp.drift && c.burn === Burn.Off ? 0.75 : 0);
+    const brake = Math.max(inp.brake, inp.drift && c.burn === Burn.Off && c.dTap >= BRAKE_DELAY ? 0.75 : 0);
     if (brake > 0) {
       if (vf > 0.5) vf = Math.max(0, vf - brake * 44 * dt);
       else vf = Math.max(-13, vf - brake * (12 + spec.accel) * dt);
@@ -338,12 +360,12 @@ function stepCar(c: Car, w: World, lead: number, dt: number, sink?: Sink) {
 
     const slip = Math.atan2(vl, Math.max(Math.abs(vf), 4));
     const want = -inp.steer * maxYawRate(c, v) * (vf < -0.5 ? -1 : 1);
-    c.yr += (want - c.yr) * damp(11, dt);
+    c.yr += (want - c.yr) * damp(16, dt);
     // Self-aligning torque: leaving a slide, the nose swings back to where the car is going.
     c.yr -= clamp(slip, -0.9, 0.9) * 13 * dt * clamp(v / 15, 0, 1);
     c.yaw = wrapPi(c.yaw + c.yr * dt);
 
-    const g = spec.grip * 1.15 * (1 + Math.abs(fr.bank) * 0.8);
+    const g = spec.grip * (STEER_GRIP + 0.1) * (1 + Math.abs(fr.bank) * 0.8);
     vl += clamp(-vl * 11, -g, g) * dt;
     c.vx = fx * vf + rx * vl;
     c.vz = fz * vf + rz * vl;
