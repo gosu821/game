@@ -23,6 +23,8 @@ export interface RoomInfo {
   code: string;
   phase: Phase;
   gridSize: number;
+  /** the host picks how everyone steers: true follows the road for you */
+  autoSteer: boolean;
   /** driver id of the host, who alone starts races and sets the grid size; -1 with nobody seated */
   host: number;
   roster: RosterEntry[];
@@ -61,6 +63,7 @@ export interface ClientToServer {
   start: () => void;
   skip: () => void;
   grid: (size: number) => void;
+  steering: (auto: boolean) => void;
   input: (buf: ArrayBuffer) => void;
   chat: (text: string) => void;
   emote: (e: number) => void;
@@ -77,7 +80,7 @@ export const QUICK_CHAT = ['Behind you.', 'Nice move!', 'That was on purpose.', 
 // and four more f32 while it is off the ground
 
 /** Bump when the layout below or the driving model changes. Two builds that disagree must not read each other's bytes. */
-export const WIRE = 3;
+export const WIRE = 4;
 const HEADER = 20;
 const F = 13;
 const CAR_BYTES = 10 + F * 4;

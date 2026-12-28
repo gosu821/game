@@ -43,6 +43,7 @@ export class Hub {
     sock.on('start', () => room?.start(sock));
     sock.on('skip', () => room?.skip(sock));
     sock.on('grid', (n) => room?.setGrid(sock, n));
+    sock.on('steering', (auto) => room?.setSteering(sock, auto));
     sock.on('input', (b) => room?.input(sock, b));
     sock.on('chat', (t) => room?.chat(sock, t));
     sock.on('emote', (e) => room?.emote(sock, e));

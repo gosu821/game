@@ -1,5 +1,5 @@
 import { clamp, wrapPi } from './math.ts';
-import { DRIFT_GRIP, driftRate, maxYawRate, speedOf, type Car } from './physics.ts';
+import { DRIFT_GRIP, STEER_GRIP, driftRate, maxYawRate, speedOf, type Car } from './physics.ts';
 import { track, type TrackSample } from './track.ts';
 import { VEHICLES } from './vehicles.ts';
 
@@ -47,13 +47,17 @@ export function selfCentre(c: Car) {
   return clamp((g.k * v + off * 5) / maxYawRate(c, v), -1, 1);
 }
 
-/** Slow the car for a hairpin that not even a slide would hold. Every other bend is left to the driver. */
-export function cornerBrake(c: Car) {
-  const v = speedOf(c), grip = VEHICLES[c.vehicle].grip * DRIFT_GRIP * 0.95;
-  if (v < 30 || c.air > 0 || c.spin > 0 || c.wreck > 0) return 0;
+/**
+ * Slow the car for a hairpin that not even a slide would hold. Every other bend is left to the driver.
+ * With `tidy` (auto-steer, and nobody sliding) it slows for any bend the tyres would not hold: when the
+ * game has the wheel, running wide into the wall is the game's mistake.
+ */
+export function cornerBrake(c: Car, tidy = false) {
+  const v = speedOf(c), slow = tidy && c.drift === 0, grip = VEHICLES[c.vehicle].grip * (slow ? STEER_GRIP * 0.9 : DRIFT_GRIP * 0.95);
+  if (v < (slow ? 22 : 30) || c.air > 0 || c.spin > 0 || c.wreck > 0) return 0;
   for (let d = 4; d < (v * v) / 76 + 8; d += 6) {
     const k = Math.abs(track.at(c.s + d, f).k);
-    if (k > 0.02 && v * v > grip / k + 76 * d) return 1;
+    if (k > (slow ? 0.004 : 0.02) && v * v > grip / k + 76 * d) return 1;
   }
   return 0;
 }

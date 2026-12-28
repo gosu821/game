@@ -9,21 +9,21 @@ float fb(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a 
 vec3 skyPaint(vec3 d, vec3 g) {
   float y = max(d.y, 0.0);
   float az = max(dot(normalize(d.xz + 1e-5), normalize(g.xz)), 0.0);
-  vec3 zen = vec3(0.030, 0.062, 0.175), mid = vec3(0.135, 0.105, 0.245), hor = vec3(0.40, 0.205, 0.25);
+  vec3 zen = vec3(0.006, 0.011, 0.032), mid = vec3(0.022, 0.022, 0.066), hor = vec3(0.046, 0.042, 0.092);
   vec3 c = mix(hor, mix(mid, zen, smoothstep(0.16, 0.75, y)), smoothstep(0.0, 0.26, y));
-  // sunset: a hot band on the water, rose above it, teal where the light has gone
+  // night over a big city: pink light in the haze on one side, teal on the other
   float band = exp(-pow((y - 0.03) / 0.06, 2.0));
-  c += vec3(2.7, 0.78, 0.16) * band * pow(az, 4.0) * 1.2;
-  c += vec3(0.95, 0.30, 0.13) * exp(-y * 5.5) * pow(az, 1.4) * 0.8;
-  c = mix(c, vec3(0.055, 0.135, 0.215), (1.0 - smoothstep(-0.9, 0.2, dot(normalize(d.xz + 1e-5), normalize(g.xz)))) * exp(-y * 3.0) * 0.55);
-  // broken cloud, burning from beneath on the glow side
+  c += vec3(0.62, 0.17, 0.24) * band * pow(az, 3.0) * 0.7;
+  c += vec3(0.115, 0.030, 0.080) * exp(-y * 5.5) * pow(az, 1.4);
+  c = mix(c, vec3(0.018, 0.105, 0.150), (1.0 - smoothstep(-0.9, 0.2, dot(normalize(d.xz + 1e-5), normalize(g.xz)))) * exp(-y * 3.0) * 0.55);
+  // broken cloud, lit from beneath by the streets
   vec2 uv = d.xz / (y + 0.13);
   float w = fb(uv * 0.55);
   float cl = smoothstep(0.43, 0.76, fb(uv * 0.9 + w * 1.7 + 3.1));
   float dense = smoothstep(0.02, 0.14, y);
-  vec3 cc = mix(vec3(0.17, 0.115, 0.185), vec3(0.045, 0.045, 0.088), smoothstep(0.35, 1.0, cl));
-  cc += vec3(1.75, 0.46, 0.22) * pow(az, 1.8) * exp(-y * 3.4) * (0.35 + w) * (1.1 - cl * 0.5);
-  cc += vec3(0.22, 0.075, 0.10) * exp(-y * 2.4);
+  vec3 cc = mix(vec3(0.050, 0.040, 0.085), vec3(0.012, 0.013, 0.030), smoothstep(0.35, 1.0, cl));
+  cc += vec3(0.125, 0.036, 0.085) * pow(az, 1.8) * exp(-y * 3.4) * (0.35 + w) * (1.1 - cl * 0.5);
+  cc += vec3(0.030, 0.022, 0.045) * exp(-y * 2.4);
   return mix(c, cc, dense * cl * 0.92);
 }
 uniform sampler2D tSky;
@@ -88,6 +88,8 @@ export function makeEnvironment(renderer: THREE.WebGLRenderer, studio = false) {
     for (let k = 0; k < 3; k++) card(az + ((k * 31 + i * 17) % 10) * 0.009 - 0.04, -1.5 + (((i * 13 + k * 29) % 10) / 10) * tall * 0.8, 39, 0.5, 0.35, new THREE.Color(3.2, 1.9, 0.9));
   }
   for (let i = 0; i < 8; i++) card((i / 8) * Math.PI * 2 + 0.2, 7, 16, 1.6, 0.5, new THREE.Color(14, 7.6, 2.7));
+  // neon down both sides of the street: the coloured edge light on every car
+  for (let i = 0; i < 12; i++) { const az = (i / 12) * Math.PI * 2 + 0.4, side = Math.sin(az) > 0; card(az, 3.4 + (i % 3) * 1.6, 20, 1.1, 5.2, side ? new THREE.Color(0.4, 5.5, 8) : new THREE.Color(8, 0.6, 4)); }
   // For the cars only (a wet road would mirror them as arcs). Long light lines above the horizon: what makes lacquer look like lacquer is a crisp highlight sliding over it.
   if (studio) for (const [y, r, tube, c] of [[13, 17, 0.3, 4], [24, 13, 0.45, 2]] as const) {
     const line = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 6, 96).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(c, c * 0.88, c * 0.86) }));
@@ -100,7 +102,7 @@ export function makeEnvironment(renderer: THREE.WebGLRenderer, studio = false) {
   return rt.texture;
 }
 
-/** The harbour: broken reflections of the afterglow and of a synthetic far-shore skyline. */
+/** The harbour: broken reflections of the city glow and of a synthetic far-shore skyline. */
 export function makeWater(normal: THREE.Texture) {
   const mat = new THREE.ShaderMaterial({
     uniforms: { uTime: shared.uTime, tSky, tN: { value: normal }, base: { value: FOG_BASE } },

@@ -55,6 +55,8 @@ interface Driver {
   bestLap: number;
   topSpeed: number;
   skip: boolean;
+  /** seconds spent stopped or facing the wrong way */
+  lost: number;
 }
 
 /** rank: order of arrival; the lowest seated rank hosts */
@@ -73,6 +75,7 @@ export class Room {
   private clock = 0;
   private tick = 0;
   private gridSize = 8;
+  private autoSteer = false;
   private leader = -1;
   private leaderHeld = 0;
   private fastest = Infinity;
@@ -201,7 +204,7 @@ export class Room {
     while (this.drivers.has(id)) id++;
     const d: Driver = {
       id, key: '', name: '', vehicle: 0, paint: 0, sock, brain: makeBrain(), queue: [], ack: 0, input: { ...NEUTRAL }, starved: 0, auto: false,
-      takedowns: 0, wins: 0, ping: 0, lap: 0, lapClock: 0, bestLap: 0, topSpeed: 0, skip: false,
+      takedowns: 0, wins: 0, ping: 0, lap: 0, lapClock: 0, bestLap: 0, topSpeed: 0, skip: false, lost: 0,
     };
     this.drivers.set(id, d);
     const c = makeCar(id, 0);
@@ -269,6 +272,13 @@ export class Room {
     if (!this.isHost(sock) || this.phase !== Phase.Lobby) return;
     this.gridSize = clamp(Math.floor(Number(size)) || 1, 1, MAX_PLAYERS);
     this.fill();
+    this.rosterDirty = true;
+  }
+
+  /** One rule for the whole room, fixed while a race is on so nobody's car changes hands mid-corner. */
+  setSteering(sock: Sock, auto: unknown) {
+    if (!this.isHost(sock) || typeof auto !== 'boolean' || (this.phase !== Phase.Lobby && this.phase !== Phase.Results)) return;
+    this.autoSteer = auto;
     this.rosterDirty = true;
   }
 
@@ -371,7 +381,7 @@ export class Room {
 
     if (moving) {
       stepWorld(this.world, dt, this.sink, true);
-      if (p === Phase.Race) this.score();
+      if (p === Phase.Race) { this.score(); for (const c of this.world.cars) this.rescue(c); }
     }
 
     if (p !== Phase.Lobby) {
@@ -426,6 +436,17 @@ export class Room {
     }
   }
 
+  /** There is no reverse gear: a car left stopped or turned round is put back on the road. */
+  private rescue(c: Car) {
+    const d = this.drivers.get(c.id)!, f = track.samples[c.i];
+    const lost = c.wreck <= 0 && c.air === 0 && c.spin === 0 && this.clock < ROUND_SECONDS - 3 && (speedOf(c) < 4 || Math.cos(c.yaw - f.yaw) < -0.2);
+    d.lost = lost ? d.lost + DT : 0;
+    if (d.lost < 1.5) return;
+    const { dist } = c;
+    placeCar(c, c.s, clamp(c.lat, -4, 4), 40);
+    c.dist = dist; c.ghost = 2; d.lost = 0;
+  }
+
   private onWreck(car: Car, by: number) {
     const killer = by >= 0 && by !== car.id ? this.drivers.get(by) : undefined;
     if (killer) {
@@ -444,7 +465,7 @@ export class Room {
 
   private info(): RoomInfo {
     return {
-      code: this.code, phase: this.phase, gridSize: this.gridSize, host: this.host?.id ?? -1,
+      code: this.code, phase: this.phase, gridSize: this.gridSize, autoSteer: this.autoSteer, host: this.host?.id ?? -1,
       watching: this.members.size - this.humans, joined: this.humans,
       roster: [...this.drivers.values()].map((d) => ({
         id: d.id, name: d.name, vehicle: d.vehicle, paint: d.paint, bot: !d.sock, auto: d.auto, takedowns: d.takedowns, wins: d.wins, ping: d.ping,

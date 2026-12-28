@@ -23,6 +23,7 @@ export class CameraRig {
   private lift = 0;
   private push = 0;
   private kick = 0;
+  private low = 0;
   private t = 0;
   private orbit = 0;
   private fresh = true;
@@ -47,6 +48,8 @@ export class CameraRig {
     this.yaw = lerpAngle(this.yaw, heading, damp(c.wreck > 0 ? 0.8 : c.drift !== 0 ? 5.5 : 8, dt));
     // the camera slides to the outside of a drift and the horizon leans into it
     this.swing = lerp(this.swing, c.drift * clamp(Math.abs(p.slip) / 0.5, 0, 1), damp(4, dt));
+    // and drops toward the road, so the sliding car fills the frame against the lights
+    this.low = lerp(this.low, c.drift !== 0 && !airborne ? 1 : 0, damp(3.5, dt));
     this.lift = lerp(this.lift, airborne ? 1 : 0, damp(airborne ? 6 : 3.5, dt));
     this.push = lerp(this.push, BURN_PUSH[c.burn], damp(c.burn !== 0 ? 9 : 2.6, dt));
     const yaw = back ? this.yaw + Math.PI : this.yaw;
@@ -63,7 +66,7 @@ export class CameraRig {
       // dolly in as the lens opens; what is left of the pull-back is the sense of being outrun
       const zoom = lerp(1, Math.tan((62 * Math.PI) / 360) / Math.tan((this.fov * Math.PI) / 360), 0.72);
       const dist = ((5.7 + v * 0.9 + this.push * 1.5) * zoom + this.lift * 1.5 + (c.wreck > 0 ? 2.2 : 0)) * far;
-      const h = ((1.62 - v * 0.3) * (far > 1 ? 1.5 : 1) + this.lift * 0.25 + (c.wreck > 0 ? 0.9 : 0));
+      const h = ((1.62 - v * 0.3) * (far > 1 ? 1.5 : 1) - this.low * 0.42 + this.lift * 0.25 + (c.wreck > 0 ? 0.9 : 0));
       const out = -this.swing * 1.25;
       this.pos.x = p.pos.x - fx * dist + rx * out; this.pos.z = p.pos.z - fz * dist + rz * out;
       const wantY = p.pos.y + h - p.frame.slope * dist * (back ? -1 : 1) * 0.6;
@@ -71,7 +74,7 @@ export class CameraRig {
       this.pos.y = this.fresh ? wantY : lerp(this.pos.y, wantY, damp(airborne ? 7 : 11, dt));
       this.keepInside(c.i);
       const ahead = 8 - this.lift * 3;
-      this.look.set(p.pos.x + fx * ahead + rx * this.swing * 1.3, p.pos.y + 0.98 - v * 0.08 + p.frame.slope * 6, p.pos.z + fz * ahead + rz * this.swing * 1.3);
+      this.look.set(p.pos.x + fx * ahead + rx * this.swing * 1.3, p.pos.y + 0.98 - v * 0.08 - this.low * 0.06 + p.frame.slope * 6, p.pos.z + fz * ahead + rz * this.swing * 1.3);
     }
     const turn = hood || c.spin > 0 ? 0 : 0.02 * clamp(c.yr, -1.4, 1.4) * -v;
     this.finish(lens, dt, v * v * 0.022 + this.push * 0.05, turn + this.swing * 0.045);

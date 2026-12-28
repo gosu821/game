@@ -5,6 +5,7 @@ import { track } from '../../../shared/track.ts';
 import { FOG_GLSL, shared } from './lighting.ts';
 import { emissive, facadeMaterial } from './materials.ts';
 import { makeWater } from './sky.ts';
+import { buildNeon } from './neon.ts';
 import { poseOnTrack } from './trackside.ts';
 import type { Textures } from './textures.ts';
 
@@ -82,6 +83,17 @@ export function buildCity(tex: Textures): City {
     list.push({ x: Math.cos(a) * rad + 60, y: -4, z: Math.sin(a) * rad, w: 26 + r() * 34, h, d: 26 + r() * 34, ry: r() * 3, lit: 0.5 + r() * 0.5 });
     if (h > 190) beacons.push(new THREE.Vector3(Math.cos(a) * rad + 60, h + 6, Math.sin(a) * rad));
   }
+  // big signs on the corner of the towers that stand closest to the road
+  const walls: Parameters<typeof buildNeon>[0] = [];
+  for (const b of list) {
+    if (b.h < 20 || b.y > 0 || walls.length >= 46) continue;
+    const c = clearance(b.x, b.z);
+    if (c > 34) continue;
+    const f = track.at(track.nearestS(b.x, b.z)), dx = f.x - b.x, dz = f.z - b.z, d = Math.hypot(dx, dz) || 1, out = Math.max(b.w, b.d) / 2 + 1.9, k = 1.7;
+    if (clearance(b.x + (dx / d) * out, b.z + (dz / d) * out) < 4) continue;
+    walls.push({ x: b.x + (dx / d) * out, y: Math.min(b.h * 0.62, 19), z: b.z + (dz / d) * out, ry: f.yaw, k });
+  }
+  group.add(buildNeon(walls));
   const cube = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   const seed = new Float32Array(list.length * 4);
   list.forEach((b, i) => seed.set([r(), r(), r(), b.lit], i * 4));

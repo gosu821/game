@@ -136,11 +136,15 @@ describe('rooms', { concurrency: true }, () => {
     await until('the opener takes over once seated', () => c.room?.host === a.id);
     b.sock.emit('start'); b.sock.emit('grid', 3); await sleep(300);
     assert.equal(b.snap!.phase, Phase.Lobby); assert.equal(b.room!.gridSize, 8);
+    b.sock.emit('steering', true); await sleep(200); assert.equal(b.room!.autoSteer, false, 'a guest cannot change the steering');
     a.sock.emit('grid', 5); await until('grid size', () => b.room?.gridSize === 5);
+    a.sock.emit('steering', true); await until('everyone gets auto-steer', () => b.room?.autoSteer && c.room?.autoSteer);
     a.sock.disconnect(); await until('next in line', () => c.room?.host === b.id);
     const back = await connect('boss'); await back.join('Ada', 0, 'k-a');
     await until('the opener is host again after a reload', () => c.room?.host === back.id);
+    assert.equal(c.room!.autoSteer, true, 'the choice outlives a change of host');
     back.sock.emit('start'); await c.phase(Phase.Race);
+    back.sock.emit('steering', false); await sleep(300); assert.equal(c.room!.autoSteer, true, 'fixed while racing');
   });
 
   it('makes the machine that runs the game the host, even when it joins last', async () => {
@@ -168,7 +172,7 @@ describe('rooms', { concurrency: true }, () => {
   it('shrugs off malformed and abusive messages', async () => {
     const a = await connect('fuzz'); await a.join('');
     const raw = a.sock as unknown as { emit(e: string, ...x: unknown[]): void };
-    for (const v of [null, 7, 'x', {}, [], new Uint8Array(3), new Uint8Array(4000)]) { raw.emit('input', v); raw.emit('look', v); raw.emit('grid', v); raw.emit('chat', v); raw.emit('emote', v); raw.emit('join', v); raw.emit('hello', v); raw.emit('hb', v); }
+    for (const v of [null, 7, 'x', {}, [], new Uint8Array(3), new Uint8Array(4000)]) { raw.emit('input', v); raw.emit('look', v); raw.emit('grid', v); raw.emit('steering', v); raw.emit('chat', v); raw.emit('emote', v); raw.emit('join', v); raw.emit('hello', v); raw.emit('hb', v); }
     raw.emit('start'); await a.phase(Phase.Race);
     raw.emit('input', encodeInputs([{ seq: 4294967295, steer: -128, flags: 255 }]));
     for (let i = 0; i < 40; i++) raw.emit('chat', 'spam ' + i);

@@ -45,8 +45,8 @@ export class Stage {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.12, 5200);
   readonly tex: Textures;
-  readonly key = new THREE.DirectionalLight(0xb9b6ee, 1.5);
-  readonly rim = new THREE.DirectionalLight(0xff7a3a, 3.2);
+  readonly key = new THREE.DirectionalLight(0x8ea6f0, 1.15);
+  readonly rim = new THREE.DirectionalLight(0xff6fb4, 1.2);
   quality: Quality = 'ultra';
   ultraOnly: THREE.Object3D[] = [];
   private composer: EffectComposer | null = null;
@@ -61,19 +61,19 @@ export class Stage {
     const r = this.renderer;
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.25;
+    r.toneMappingExposure = 1.4;
     // PCFSoftShadowMap was folded into PCFShadowMap in recent Three releases: same soft filter, new name.
     r.shadowMap.type = THREE.PCFShadowMap;
     this.tex = makeTextures(Math.min(8, r.capabilities.getMaxAnisotropy()));
 
-    this.scene.fog = new THREE.FogExp2(0x281a28, 0.0015);
+    this.scene.fog = new THREE.FogExp2(0x0c0b17, 0.0021);
     bakeSky(r);
     this.scene.add(makeSky());
     this.scene.environment = makeEnvironment(r);
-    this.scene.environmentIntensity = 1.15;
+    this.scene.environmentIntensity = 1.5;
     this.carEnv = makeEnvironment(r, true);
 
-    // Key: cold skylight through the cloud gap, casting the shadows. Rim: the afterglow, low over the harbour.
+    // Key: cold moonlight through the cloud gap, casting the shadows. Rim: the city's pink glow, low over the harbour.
     this.key.shadow.mapSize.set(2048, 2048);
     const sc = this.key.shadow.camera;
     sc.left = sc.bottom = -48; sc.right = sc.top = 48; sc.near = 10; sc.far = 260;
@@ -135,9 +135,9 @@ export class Stage {
     c.addPass(new EffectPass(this.camera, this.lens));
     // HDR threshold makes the bloom selective: only emitters brighter than white contribute.
     const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1.1, luminanceSmoothing: 0.35, intensity: 0.8, radius: 0.72, levels: ultra ? 7 : 5 });
-    const vignette = new VignetteEffect({ offset: 0.3, darkness: 0.42 });
+    const vignette = new VignetteEffect({ offset: 0.3, darkness: 0.52 });
     const grain = new NoiseEffect({ blendFunction: BlendFunction.OVERLAY, premultiply: false });
-    grain.blendMode.opacity.value = 0.045;
+    grain.blendMode.opacity.value = 0.06;
     c.addPass(new EffectPass(this.camera, bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), new GradeEffect(), vignette, grain));
     c.addPass(new EffectPass(this.camera, new SMAAEffect({ preset: ultra ? SMAAPreset.HIGH : SMAAPreset.LOW })));
     this.composer = c;

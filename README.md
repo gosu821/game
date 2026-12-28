@@ -72,7 +72,9 @@ If a company network blocks the website version, from most to least convenient:
 | Look back / camera | `Q` / `C` | Bumper / Y |
 | Chat / emotes / menu | `Enter` / `1`–`6` / `Esc` | |
 
-The car accelerates by itself and brakes for the hairpins. Let go of the wheel and it straightens along the road. In a bend, holding drift is enough: the car slides round it, and steering moves you across the road. Under Menu you can pick **Manual steering** or **Auto-steer** (follows the road; you pick the line and time the drifts and nitro).
+The car accelerates by itself and brakes for the hairpins. Let go of the wheel and it straightens along the road. In a bend, holding drift is enough: the car slides round it, and steering moves you across the road. A car left stopped or facing backwards is put back on the road after a second and a half.
+
+**Steering mode** is the host's choice, for everyone in the room, in the garage or on the results screen: **Manual**, or **Auto-steer** (cars follow the road; you pick the line and time the drifts and nitro). It is fixed while a race is on.
 
 **Nitro grades**, by how you press:
 
@@ -92,10 +94,12 @@ Phones and tablets get on-screen buttons and accelerate by themselves.
 Switch at any time in the garage or the menu.
 
 - **Office Laptop Smooth**: direct rendering with all materials, wet reflections and car lights. Resolution scales down automatically if the frame rate drops.
-- **Balanced**: adds shadows, bloom and speed blur at a moderate resolution.
+- **Balanced**: adds shadows, bloom, speed blur, rain mist and water beads on the paint at a moderate resolution.
 - **Cinematic Ultra**: adds N8AO ambient occlusion, mipmap bloom, speed-based chromatic aberration and lens blur, vignette, film grain, light cones in the rain and denser particles.
 
 The first visit picks one based on the graphics card.
+
+The look is a wet city expressway at night. The neon signs stand where a rule in track space puts them, so the road shader works out which sign a reflected ray hits and reads its lettering (`client/src/render/neon.ts`): planar reflections without drawing the scene twice. The intro and victory shots run at 24 frames per second like film; driving runs at the full rate of the screen.
 
 ## Higgsfield cinematics
 

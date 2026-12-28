@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { clamp, lerp, smooth } from '../../../shared/math.ts';
 import { PAINTS, VEHICLES } from '../../../shared/vehicles.ts';
 import { TRACK_LIGHT_GLSL } from './lighting.ts';
-import { emissive, lightUniforms } from './materials.ts';
+import { emissive, lightUniforms, tier } from './materials.ts';
 import type { Textures } from './textures.ts';
 
 /**
@@ -291,6 +291,7 @@ export class CarFactory {
   readonly tyres: THREE.InstancedMesh;
   readonly rims: THREE.InstancedMesh;
   readonly discs: THREE.InstancedMesh;
+  private heat: THREE.InstancedBufferAttribute;
   private wheelCount = 0;
   private trim: THREE.MeshStandardMaterial;
   private glass: THREE.MeshStandardMaterial;
@@ -300,6 +301,15 @@ export class CarFactory {
     this.tyres = new THREE.InstancedMesh(w.tyre, new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.82 }), max * 4);
     this.rims = new THREE.InstancedMesh(w.rim, new THREE.MeshStandardMaterial({ color: 0x8d9096, roughness: 0.28, metalness: 1, side: THREE.DoubleSide }), max * 4);
     this.discs = new THREE.InstancedMesh(w.disc, new THREE.MeshStandardMaterial({ color: 0x55524e, roughness: 0.45, metalness: 0.9 }), max * 4);
+    this.heat = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 1);
+    this.heat.setUsage(THREE.DynamicDrawUsage);
+    w.disc.setAttribute('aHeat', this.heat);
+    (this.discs.material as THREE.MeshStandardMaterial).onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aHeat; varying vec2 vHeat;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvHeat = vec2(aHeat, length(position.yz));');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vHeat;')
+        // iron glows from the pad track outward: dull red first, then orange
+        .replace('#include <emissivemap_fragment>', 'float hot = vHeat.x * smoothstep(0.16, 0.36, vHeat.y); totalEmissiveRadiance += vec3(1.0, 0.045 + hot * 0.05, 0.012) * hot * hot * 9.0;');
+    };
     for (const m of [this.tyres, this.rims, this.discs]) { m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); }
     this.tyres.castShadow = true;
     this.trim = new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.5, metalness: 0.25, side: THREE.DoubleSide });
@@ -312,7 +322,7 @@ export class CarFactory {
   private e = new THREE.Euler(0, 0, 0, 'YXZ');
   private v = new THREE.Vector3();
   private s = new THREE.Vector3();
-  addWheel(parent: THREE.Matrix4, x: number, y: number, z: number, r: number, steer: number, roll: number) {
+  addWheel(parent: THREE.Matrix4, x: number, y: number, z: number, r: number, steer: number, roll: number, heat = 0) {
     this.e.set(0, steer + (x < 0 ? Math.PI : 0), 0);
     this.q.setFromEuler(this.e);
     this.m.compose(this.v.set(x, y, z), this.q, this.s.set(1, r, r)).premultiply(parent);
@@ -320,28 +330,36 @@ export class CarFactory {
     this.m.multiply(spin);
     const i = this.wheelCount++;
     if (i >= this.tyres.instanceMatrix.count) return;
+    this.heat.setX(i, heat);
     this.tyres.setMatrixAt(i, this.m); this.rims.setMatrixAt(i, this.m); this.discs.setMatrixAt(i, this.m);
   }
   endWheels() {
+    this.heat.needsUpdate = true;
     for (const m of [this.tyres, this.rims, this.discs]) { m.count = Math.min(this.wheelCount, m.instanceMatrix.count); m.instanceMatrix.needsUpdate = true; }
   }
 
   /** Paint, glass and trim all pick up passing lamps through the analytic light rig. */
   private light<T extends THREE.MeshStandardMaterial>(mat: T, uTrack: THREE.Vector4, uTan: THREE.Vector2, uDamage: { value: number }, coat: number, key: string): T {
     mat.onBeforeCompile = (sh: Shader) => {
-      Object.assign(sh.uniforms, lightUniforms(), { uTrack: { value: uTrack }, uTan: { value: uTan }, uDamage, tG: { value: this.tex.asphalt.roughnessMap } });
+      Object.assign(sh.uniforms, lightUniforms(), { uTrack: { value: uTrack }, uTan: { value: uTan }, uDamage, tG: { value: this.tex.asphalt.roughnessMap }, uWeave: (mat.userData.weave ??= { value: 0 }) });
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vW; varying vec3 vL; varying vec3 vLn;')
         .replace('#include <fog_vertex>', '#include <fog_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz; vL = position; vLn = normal;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec3 vW; varying vec3 vL; varying vec3 vLn; uniform vec4 uTrack; uniform vec2 uTan; uniform float uDamage; uniform sampler2D tG; uniform vec4 uFlash;
+          varying vec3 vW; varying vec3 vL; varying vec3 vLn; uniform vec4 uTrack; uniform vec2 uTan; uniform float uDamage, uWeave; uniform sampler2D tG; uniform vec4 uFlash;
           ${TRACK_LIGHT_GLSL}`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           vec3 gA = texture2D(tG, vL.zy * 0.45).rgb, gB = texture2D(tG, vL.zx * 0.6).rgb;
           float road = smoothstep(0.62, 0.2, vL.y) * (0.35 + gA.r * 0.65);
-          float beads = smoothstep(0.55, 0.9, gB.b) * 0.10;
-          roughnessFactor = clamp(roughnessFactor + road * 0.35 + beads + uDamage * gB.r * 0.35, 0.03, 1.0);
+          vec2 skin = abs(vLn.y) > 0.6 ? vL.xz : vL.zy;
+          if (uWeave > 0.0) { // 2x2 twill, two shades of the same fibre
+            vec2 tw = skin * 55.0; float px = max(fwidth(tw.x), fwidth(tw.y));
+            float over = step(1.5, mod(floor(tw.x) + floor(tw.y), 4.0));
+            diffuseColor.rgb *= mix(1.0, mix(0.35, 1.7, over), 1.0 - smoothstep(0.4, 1.1, px));
+            roughnessFactor += (0.5 - over) * 0.16;
+          }
+          roughnessFactor = clamp(roughnessFactor + road * 0.35 + uDamage * gB.r * 0.35, 0.03, 1.0);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.031, 0.027), road * 0.55);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02), uDamage * smoothstep(0.45, 0.75, gB.b + gA.r * 0.3) * 0.85);`)
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
@@ -359,12 +377,34 @@ export class CarFactory {
             float fr = ${(0.04 + coat * 0.03).toFixed(3)} + 0.95 * pow(1.0 - clamp(dot(-Vw, Nw), 0.0, 1.0), 5.0);
             reflectedLight.directDiffuse += d1 * diffuseColor.rgb * 0.318;
             reflectedLight.directSpecular += (s1 * 1.25) * fr;
+            // neon from both sides of the street catches the edges
+            float edge = pow(1.0 - clamp(dot(-Vw, Nw), 0.0, 1.0), 3.0) * smoothstep(-0.5, 0.3, Nw.y);
+            reflectedLight.directSpecular += mix(vec3(0.03, 0.55, 0.9), vec3(0.95, 0.06, 0.48), smoothstep(-0.5, 0.5, dot(Nw, tR))) * edge * (1.0 - road) * k * 0.32;
           }`)
         .replace('uniform vec4 uTrack;', 'uniform vec4 uTrack; uniform vec3 uGroupPos;');
+      if (coat > 0 && !tier.lite) sh.fragmentShader = sh.fragmentShader
+        // rain stands on the lacquer in beads: each is a small dome that bends the reflection
+        .replace('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
+          float bead = 0.0;
+          {
+            vec2 bq = skin * 30.0; float px = max(fwidth(bq.x), fwidth(bq.y));
+            vec2 id = floor(bq); float h1 = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.545), h2 = fract(h1 * 57.31), rad = 0.14 + 0.26 * h1;
+            float q = length(fract(bq) - 0.5 - (vec2(h2, fract(h1 * 91.7)) - 0.5) * 0.3) / rad;
+            float dome = sqrt(max(1.0 - q * q, 0.0)) * step(0.35, h2) * smoothstep(0.3, 0.5, vL.y) * (1.0 - smoothstep(0.12, 0.45, px));
+            bead = step(0.001, dome);
+            vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, clearcoatNormal), r2 = cross(clearcoatNormal, sx);
+            float det = dot(sx, r1);
+            clearcoatNormal = normalize(abs(det) * clearcoatNormal - sign(det) * (dFdx(dome) * r1 + dFdy(dome) * r2) * 0.007);
+          }`)
+        .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+          // hairline wash marks, and beads that stay glossy even on matte paint
+          material.clearcoatRoughness += smoothstep(0.55, 0.8, texture2D(tG, vec2(skin.x * 0.35, skin.y * 6.0)).b) * 0.10;
+          material.clearcoatRoughness = mix(min(material.clearcoatRoughness, 1.0), 0.04, bead);
+          material.clearcoat = max(material.clearcoat, bead);`);
       if (coat > 0) sh.fragmentShader = sh.fragmentShader.replace('#include <aomap_fragment>', '#include <aomap_fragment>\nclearcoatSpecularIndirect *= k; clearcoatSpecularDirect *= k;');
       sh.uniforms.uGroupPos = (mat.userData.pos ??= { value: new THREE.Vector3() });
     };
-    mat.customProgramCacheKey = () => `car-${key}`;
+    mat.customProgramCacheKey = () => `car-${key}-${tier.lite}`;
     return mat;
   }
 
@@ -375,6 +415,7 @@ export class CarFactory {
     const body = new THREE.MeshPhysicalMaterial({ metalness: 0.45, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.02, envMap: this.env, envMapIntensity: 1.25 });
     const glass = this.glass.clone(), trim = this.trim.clone();
     for (const m of [body, glass, trim]) m.userData.pos = pos;
+    body.userData.weave = { value: 0 };
     this.light(body, uTrack, uTan, dmg, 1, 'paint');
     this.light(glass, uTrack, uTan, dmg, 0, 'glass');
     this.light(trim, uTrack, uTan, dmg, 0, 'trim');
@@ -392,8 +433,11 @@ export class CarFactory {
       setPaint: (h) => {
         const hex = PAINTS[clamp(h, 0, PAINTS.length - 1)].hex;
         body.color.setHex(hex);
-        const dark = hex === 0x30343a;
-        body.metalness = dark ? 0.8 : 0.5; body.roughness = dark ? 0.26 : 0.3;
+        const { id } = PAINTS[clamp(h, 0, PAINTS.length - 1)], dark = id === 'graphite', matte = id === 'matte', carbon = id === 'carbon';
+        body.metalness = dark ? 0.8 : matte ? 0.35 : 0.5; body.roughness = dark ? 0.26 : matte ? 0.52 : 0.3;
+        body.clearcoat = matte ? 0.5 : 1; body.clearcoatRoughness = matte ? 0.38 : 0.02;
+        body.envMapIntensity = matte ? 0.75 : 1.1;
+        body.userData.weave.value = carbon ? 1 : 0;
       },
       setVehicle: (v) => {
         const g = this.geos[clamp(v, 0, VEHICLES.length - 1)];

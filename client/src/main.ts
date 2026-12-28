@@ -1,7 +1,7 @@
 import './ui/style.css';
 import * as THREE from 'three';
 import { clamp } from '../../shared/math.ts';
-import { Burn, byDistance, speedOf, type Car } from '../../shared/physics.ts';
+import { Burn, NEUTRAL, byDistance, speedOf, type Car } from '../../shared/physics.ts';
 import { Phase, sameWire, type Feed, type ResultRow, type RoomInfo, type RosterEntry } from '../../shared/protocol.ts';
 import { track, type TrackSample } from '../../shared/track.ts';
 import { Sound, type EngineState } from './audio.ts';
@@ -45,6 +45,13 @@ class Glows {
     this.mesh.setMatrixAt(this.n, this.m);
     this.mesh.setColorAt(this.n++, this.c.setRGB(r, g, b));
   }
+  /** The flat flare an anamorphic lens draws through a bright lamp. */
+  streak(x: number, y: number, z: number, len: number, r: number, g: number, b: number) {
+    if (this.n >= this.mesh.instanceMatrix.count) return;
+    this.m.makeRotationFromQuaternion(this.cam.quaternion).scale(_s.set(len, len * 0.022 + 0.03, 1)).setPosition(x, y, z);
+    this.mesh.setMatrixAt(this.n, this.m);
+    this.mesh.setColorAt(this.n++, this.c.setRGB(r, g, b));
+  }
   end() { this.mesh.count = this.n; this.mesh.instanceMatrix.needsUpdate = true; this.mesh.instanceColor!.needsUpdate = true; }
 }
 const _s = new THREE.Vector3(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _m = new THREE.Matrix4();
@@ -78,11 +85,12 @@ async function main() {
     chat: (t) => net.sock.emit('chat', t),
     emote: (i) => net.sock.emit('emote', i),
     quality: (q) => setQuality(q, true),
-    steering: (auto) => { controls.auto = auto; localStorage.setItem('apex.steer', auto ? 'auto' : 'manual'); ui.setSteering(auto); },
+    steering: (auto) => net.sock.emit('steering', auto),
     volume: (v) => { sound.setVolume(v); cine.volume = v; },
     hover: () => sound.hover(), click: () => { sound.unlock(); sound.click(); },
   });
-  ui.setSteering(controls.auto);
+  let typingTip = false;
+  controls.onTypingTool = () => { if (typingTip || document.body.dataset.screen !== 'race') return; typingTip = true; ui.toast('Unikey is changing your A, S and D presses. Switch it to English, or drive with the arrow keys.', 7000); };
   ui.entry = STATIC && !net.invited;
   await document.fonts.load('italic 800 40px "Saira Variable"').catch(() => {});
 
@@ -95,7 +103,7 @@ async function main() {
   const city = buildCity(stage.tex);
   const fx = new Effects();
   const factory = new CarFactory(stage.tex, stage.carEnv);
-  const glows = new Glows(420, camera);
+  const glows = new Glows(640, camera);
   const bottles = new Bottles(), jets = new Jets(160), shocks = new Shocks(), skids = new Skids(), lines = new SpeedLines();
   scene.add(side.group, city.group, fx.group, factory.tyres, factory.rims, factory.discs, glows.mesh, buildRamps(), bottles.group, jets.mesh, shocks.group, skids.mesh, lines.mesh);
   stage.ultraOnly.push(...side.ultraOnly);
@@ -125,7 +133,7 @@ async function main() {
   beam.frustumCulled = false; beam.renderOrder = 8;
   scene.add(beam); stage.ultraOnly.push(beam);
 
-  const views = new Map<number, CarView & { v: number; p: number }>();
+  const views = new Map<number, CarView & { v: number; p: number; heat: number }>();
   // garage car, parked just past the start line
   const showView = factory.create(ui.vehicle, ui.paint);
   const showS = track.startS + 13, showF = { ...track.at(showS) } as TrackSample;
@@ -139,7 +147,7 @@ async function main() {
   function setQuality(q: Quality, save = false) {
     if (save) localStorage.setItem('apex.quality', q);
     fx.density = { ultra: 1, balanced: 0.75, smooth: 0.45 }[q];
-    fx.motes.visible = q !== 'smooth';
+    fx.motes.visible = fx.mist.visible = q !== 'smooth';
     stage.setQuality(q);
     ui.setQuality(q);
   }
@@ -179,6 +187,10 @@ async function main() {
   net.sock.io.on('reconnect', () => ui.toast('Back online'));
   net.sock.on('room', (r) => {
     if (room && me() >= 0 && r.host === me() && room.host >= 0 && room.host !== me() && r.joined > 1) ui.toast('You are the host now. You start the next race.', 5000);
+    if (r.autoSteer !== controls.auto) {
+      controls.auto = r.autoSteer;
+      if (me() >= 0 && room && r.host !== me()) ui.toast(r.autoSteer ? 'The host picked auto-steer for this room' : 'The host picked manual steering for this room', 3500);
+    }
     room = r; roster = new Map(r.roster.map((x) => [x.id, x])); refresh();
     if (warnHost && r.joined + r.watching > 1) { warnHost = false; ui.toast('This room runs in your tab. Keep it open while the others play.', 7000); }
   });
@@ -221,7 +233,7 @@ async function main() {
     if (now === Phase.Intro) {
       garage = false; introAt = performance.now(); rig.cut(); sound.whoosh();
       // spectators watch the grid; drivers get a skip button
-      cine.cutscene('intro', { kicker: 'Round start', title: 'Blackwater Harbour, last light', seconds: sim.clock, onSkip: me() >= 0 ? () => { net.sock.emit('skip'); introAt = -1e9; ui.toast('Waiting for the others'); } : undefined });
+      cine.cutscene('intro', { kicker: 'Round start', title: 'Blackwater Harbour, after midnight', seconds: sim.clock, onSkip: me() >= 0 ? () => { net.sock.emit('skip'); introAt = -1e9; ui.toast('Waiting for the others'); } : undefined });
     }
     if (now === Phase.Countdown) { cine.end(); lastBeep = 4; rig.cut(); }
     if (now === Phase.Race) { cine.end(); if (was === Phase.Countdown) { ui.big('Go'); sound.beep(true); rig.fovKick(8); ui.showKeys(true); setTimeout(() => ui.showKeys(false), 9000); } rig.cut(); }
@@ -308,17 +320,20 @@ async function main() {
   let shown: Car[] = [];
   const tick = () => {
     const now = performance.now();
+    // The two cutscenes run at film rate. Driving never does: every frame there is steering you can feel.
+    if ((phase === Phase.Intro || phase === Phase.Finish) && now - last < 1000 / 24 - 2) return;
+    const film = phase === Phase.Intro || phase === Phase.Finish;
     const real = Math.min((now - last) / 1000, 0.25);
     last = now;
     frame(real);
     fpsAcc += real; fpsN++;
-    if (fpsAcc >= 0.5) { fps = fpsN / fpsAcc; fpsAcc = fpsN = 0; if (!debug) stage.adapt(fps); ui.net(net.ping, fps, stage.renderScale); }
+    if (fpsAcc >= 0.5) { fps = fpsN / fpsAcc; fpsAcc = fpsN = 0; if (!debug && !film) stage.adapt(fps); ui.net(net.ping, fps, stage.renderScale); }
   };
 
   function frame(dt: number) {
-    controls.update(dt, sim.car(me()));
-    const active = phase === Phase.Race && !ui.chatIsOpen && !ui.menuOpen;
-    const inp = active ? controls.state : { steer: 0, throttle: ui.chatIsOpen || ui.menuOpen ? 1 : 0, brake: 0, nitro: false, drift: false };
+    const own = sim.car(me()), busy = ui.chatIsOpen || ui.menuOpen;
+    if (!busy) controls.update(dt, own);
+    const inp = phase !== Phase.Race || !own ? NEUTRAL : busy ? controls.cruise(dt, own) : controls.state;
     net.sendInputs(sim.update(dt, inp));
 
     const slow = phase === Phase.Finish;
@@ -342,11 +357,16 @@ async function main() {
     factory.beginWheels(); glows.begin(); jets.begin(); shocks.begin();
     let blobs = 0, beams = 0;
     const engines: EngineState[] = [];
-    const drawCar = (view: CarView, pos: THREE.Vector3, yaw: number, o: { brake: boolean; burn: Burn; steer: number; wheel: number; wreck: boolean; me: boolean; h: number; trail: number }) => {
+    const drawCar = (view: CarView, pos: THREE.Vector3, yaw: number, o: { brake: boolean; burn: Burn; steer: number; wheel: number; wreck: boolean; me: boolean; h: number; trail: number; heat: number }) => {
       view.group.updateMatrixWorld();
       const mw = view.group.matrixWorld, sh = view.geo.shape;
-      view.geo.wheels.forEach(([x, y, z], i) => factory.addWheel(mw, x, y, z, sh.wheelR, i < 2 ? o.steer : 0, o.wheel));
+      view.geo.wheels.forEach(([x, y, z], i) => factory.addWheel(mw, x, y, z, sh.wheelR, i < 2 ? o.steer : 0, o.wheel, o.heat * (i < 2 ? 1 : 0.8)));
       const fxx = Math.sin(yaw), fzz = Math.cos(yaw), d = pos.distanceTo(camera.position);
+      if (o.heat > 0.25 && d < 45) view.geo.wheels.forEach(([x, y, z]) => {
+        _v.set(x + Math.sign(x) * 0.16, y, z).applyMatrix4(mw);
+        const side = clamp(((camera.position.x - _v.x) * -fzz + (camera.position.z - _v.z) * fxx) * -Math.sign(x) / Math.max(d, 1), 0, 1), k = side * (o.heat - 0.25);
+        if (k > 0.05) glows.add(_v.x, _v.y, _v.z, 0.95, k * 1.1, k * 0.16, k * 0.03);
+      });
       const tail = o.wreck ? 0 : o.brake ? 2.2 : 0.75;
       view.tail.color.setRGB(o.brake ? 3.2 : 1.05, o.brake ? 0.03 : 0.012, 0.01);
       view.head.color.setRGB(9, 10, 11.5).multiplyScalar(o.wreck ? 0.02 : 1);
@@ -356,13 +376,14 @@ async function main() {
           _v.set(s * sh.wid * 0.34, 0.62, L + 0.05).applyMatrix4(mw);
           const facing = clamp(((camera.position.x - _v.x) * fxx + (camera.position.z - _v.z) * fzz) / Math.max(d, 1), 0, 1);
           if (facing > 0.05) glows.add(_v.x, _v.y, _v.z, 0.9 + facing * facing * 2.6, 0.75 * facing, 0.82 * facing, facing);
+          if (facing > 0.35) glows.streak(_v.x, _v.y, _v.z, 2 + facing * 7, 0.16 * facing, 0.5 * facing, 1.1 * facing);
           if (stage.quality === 'ultra' && beams < 40 && d < 90) {
             _m.copy(mw).multiply(new THREE.Matrix4().makeRotationX(0.035).setPosition(s * sh.wid * 0.34, 0.6, L));
             beam.setMatrixAt(beams++, _m);
           }
           _v.set(s * sh.wid * 0.36, 0.78, -L - 0.12).applyMatrix4(mw);
           const rear = clamp(-((camera.position.x - _v.x) * fxx + (camera.position.z - _v.z) * fzz) / Math.max(d, 1), 0, 1);
-          if (rear > 0.05) { const k = rear * (o.brake ? 1.1 : 0.32); glows.add(_v.x, _v.y, _v.z, o.brake ? 1.7 : 0.9, k, k * 0.07, k * 0.03); }
+          if (rear > 0.05) { const k = rear * (o.brake ? 1.1 : 0.32); glows.add(_v.x, _v.y, _v.z, o.brake ? 1.7 : 0.9, k, k * 0.07, k * 0.03); if (o.brake) glows.streak(_v.x, _v.y, _v.z, 3.4, k * 0.8, k * 0.05, k * 0.1); }
         }
         if (o.burn) {
           const tint = BURN_TINT[o.burn], len = [0, 1.1, 1.7, 1.4, 2.3][o.burn] * (o.me ? 0.8 : 1.3);
@@ -383,24 +404,26 @@ async function main() {
     };
 
     showView.group.visible = screen === 'title';
-    if (screen === 'title') drawCar(showView, showView.group.position, showYaw, { brake: false, burn: Burn.Off, steer: 0.38, wheel: 0, wreck: false, me: true, h: 0, trail: 0 });
+    if (screen === 'title') drawCar(showView, showView.group.position, showYaw, { brake: false, burn: Burn.Off, steer: 0.38, wheel: 0, wreck: false, me: true, h: 0, trail: 0, heat: 0 });
 
     for (const p of sim.poses.values()) {
       const c = p.car, r = roster.get(c.id);
       live.add(c.id);
       let v = views.get(c.id);
-      if (!v) { v = Object.assign(factory.create(c.vehicle, r?.paint ?? 0), { v: c.vehicle, p: r?.paint ?? 0 }); views.set(c.id, v); scene.add(v.group); }
+      if (!v) { v = Object.assign(factory.create(c.vehicle, r?.paint ?? 0), { v: c.vehicle, p: r?.paint ?? 0, heat: 0 }); views.set(c.id, v); scene.add(v.group); }
       if (v.v !== c.vehicle) { v.setVehicle(c.vehicle); v.v = c.vehicle; }
       if (r && v.p !== r.paint) { v.setPaint(r.paint); v.p = r.paint; }
       v.group.position.copy(p.pos); v.group.quaternion.copy(p.quat);
       v.uTrack.set(p.frame.s, c.lat, p.pos.y, p.frame.hw); v.uTan.set(p.frame.tx, p.frame.tz);
       v.setGhost(c.ghost > 0 && c.wreck <= 0);
       v.setDamage(c.wreck > 0 ? 1 : clamp((70 - c.hp) / 70, 0, 0.8));
+      const braking = c.wreck <= 0 && p.speed > 8 && (c.input.brake > 0.5 || c.drift !== 0 || c.input.drift);
+      v.heat = clamp(v.heat + (braking ? 1.5 : -0.42) * vdt, 0, 1);
       const isMe = c.id === me();
       const hood = isMe && rig.view === 'hood' && phase === Phase.Race && c.wreck <= 0;
       v.group.visible = !hood;
       if (hood) lights.push({ d: -1, x: p.pos.x, y: p.pos.y, z: p.pos.z, fx: Math.sin(p.yaw), fz: Math.cos(p.yaw), tail: 0.7, head: 1, nitro: 0 });
-      else drawCar(v, p.pos, p.yaw, { brake: c.input.brake > 0.5 || (c.input.drift && !c.drift && !c.spin && c.burn === Burn.Off), burn: c.burn, steer: p.steer, wheel: p.wheel, wreck: c.wreck > 0, me: isMe, h: p.h, trail: clamp((p.speed - 62) / 45, 0, 1) });
+      else drawCar(v, p.pos, p.yaw, { brake: c.input.brake > 0.5 || (c.input.drift && !c.drift && !c.spin && c.burn === Burn.Off), burn: c.burn, steer: p.steer, wheel: p.wheel, wreck: c.wreck > 0, me: isMe, h: p.h, trail: clamp((p.speed - 62) / 45, 0, 1), heat: v.heat });
       trail(p, vdt, v);
       engines.push({ id: c.id, vehicle: c.vehicle, pos: p.pos, speed: p.speed, throttle: c.input.throttle > 0.5 || c.burn > 0, slip: c.air > 0 ? 0 : p.slip, nitro: c.burn, wreck: c.wreck > 0, me: isMe });
     }
@@ -436,11 +459,11 @@ async function main() {
     fx.flush();
     const v = mine && screen === 'race' ? clamp(Math.abs(mine.speed) / 95, 0, 1.15) : 0;
     const burn = screen === 'race' ? mine?.car.burn ?? Burn.Off : Burn.Off, heat = [0, 0.4, 0.75, 0.55, 1][burn];
-    stage.lensState(slow ? 0.02 : v * v * 0.075 + heat * 0.085, 0.006 + v * 0.005 + rig.trauma * 0.04 + heat * 0.012);
+    stage.lensState(slow ? 0.02 : v * v * 0.105 + heat * 0.085, 0.006 + v * 0.005 + rig.trauma * 0.04 + heat * 0.012);
     lines.set(phase === Phase.Race && mine && mine.car.wreck <= 0 ? clamp((v - 0.72) * 0.7, 0, 0.25) + heat * 0.75 : 0, burn ? BURN_TINT[burn] : WHITE);
     const focus = screen === 'title' ? showView.group.position : mine?.pos ?? camera.position;
     stage.followShadows(focus.x, focus.y, focus.z);
-    stage.key.intensity = 1.5 * (1 - tun * 0.9);
+    stage.key.intensity = 1.15 * (1 - tun * 0.9);
 
     // --- countdown
     if (phase === Phase.Countdown) {
@@ -490,6 +513,7 @@ async function main() {
       const sp = Math.abs(p.speed);
       if (ground && sp > 16) for (const k of [2, 3]) if (Math.random() < clamp(sp / 80, 0.15, 0.9) * 0.8 * wet) { _v.set(w[k][0], 0, w[k][2] - 0.35).applyMatrix4(mw); fx.spray(_v.x, _v.y, _v.z, c.vx, c.vz, sp, wet); }
       if (ground && (Math.abs(p.slip) > 0.16 || c.spin > 0) && sp > 10) for (const k of [2, 3]) if (Math.random() < 0.8) { _v.set(w[k][0], 0, w[k][2]).applyMatrix4(mw); fx.tyreSmoke(_v.x, _v.y, _v.z, c.vx, c.vz, clamp(Math.abs(p.slip) * 2.4, 0.4, 1.3)); if (c.drift && Math.random() < 0.3) fx.driftSpark(_v.x, _v.y, _v.z, c.vx, c.vz); }
+      if (ground && sp > 20 && Math.random() < (c.drift ? 0.5 : c.burn ? 0.22 : sp > 74 ? 0.09 : 0)) for (let j = 0; j < 2; j++) { _v.set((Math.random() - 0.5) * 1.3, 0, -1.7).applyMatrix4(mw); fx.floorSpark(_v.x, _v.y, _v.z, c.vx, c.vz); }
       if (c.burn) for (const e of v.geo.exhausts) { _v.set(e[0], e[1], e[2]).applyMatrix4(mw); fx.flame(_v.x, _v.y, _v.z, c.vx, c.vz, -Math.sin(p.yaw), -Math.cos(p.yaw), BURN_TINT[c.burn]); }
       if (c.hp < 45 && Math.random() < 0.25) { _v.set(0, 0.8, 1.3).applyMatrix4(mw); fx.tyreSmoke(_v.x, _v.y, _v.z, c.vx * 3, c.vz * 3, 0.9); }
     }

@@ -161,7 +161,7 @@ export function buildTrackside(tex: Textures): Trackside {
     uniforms: { uTime: shared.uTime, uTunnel: shared.uTunnel },
     vertexShader: 'attribute vec4 aT; varying vec4 vT; varying vec3 vW; void main() { vT = aT; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: `varying vec4 vT; varying vec3 vW; ${TRACK_LIGHT_GLSL}${FOG_GLSL}
-      void main() { vec3 c = stripColor(vT.x, vT.y) * 5.5 + 0.01; vec4 fg = fogAt(vW); gl_FragColor = vec4(mix(c, fg.rgb, fg.a), 1.0);
+      void main() { vec3 c = stripColor(vT.x, vT.y) * 3.0 + 0.01; vec4 fg = fogAt(vW); gl_FragColor = vec4(mix(c, fg.rgb, fg.a), 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
       }`,

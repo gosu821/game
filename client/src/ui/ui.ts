@@ -110,17 +110,17 @@ export class UI {
       for (const [q, label] of [['smooth', 'Office Laptop Smooth'], ['balanced', 'Balanced'], ['ultra', 'Cinematic Ultra']] as const) {
         const b = el('button', '', label); b.dataset.q = q; b.onclick = () => { this.h.click(); this.h.quality(q); }; seg.append(b);
       }
-      const st = el('div', 'seg'); st.setAttribute('role', 'group'); st.setAttribute('aria-label', 'Steering');
-      for (const [m, label] of [['manual', 'Manual steering'], ['auto', 'Auto-steer']] as const) {
-        const b = el('button', '', label); b.dataset.steer = m; b.title = m === 'auto' ? 'The car follows the road. Left and right pick your line; you time the drifts and nitro.' : 'You steer everything yourself.';
-        b.onclick = () => { this.h.click(); this.h.steering(m === 'auto'); }; st.append(b);
-      }
       const l = el('label', 'vol', 'Volume'), r = el('input'); r.type = 'range'; r.min = '0'; r.max = '1'; r.step = '0.05'; r.value = localStorage.getItem('apex.volume') ?? '0.7';
       r.oninput = () => { this.h.volume(Number(r.value)); document.querySelectorAll<HTMLInputElement>('.vol input').forEach((o) => (o.value = r.value)); };
-      l.append(r); box.append(seg, st, l);
+      l.append(r); box.append(seg, l);
+    });
+    document.querySelectorAll<HTMLElement>('[data-steering]').forEach((st) => {
+      for (const [m, label] of [['manual', 'Manual'], ['auto', 'Auto-steer']] as const) {
+        const b = el('button', '', label); b.type = 'button'; b.dataset.steer = m; b.title = m === 'auto' ? 'Cars follow the road. Left and right pick your line; you time the drifts and nitro.' : 'Everyone steers for themselves.';
+        b.onclick = () => { this.h.click(); this.h.steering(m === 'auto'); }; st.append(b);
+      }
     });
   }
-  setSteering(auto: boolean) { document.querySelectorAll<HTMLElement>('[data-steer]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.steer === 'auto') === auto))); }
   setQuality(q: Quality) { document.querySelectorAll<HTMLElement>('[data-q]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.q === q))); }
 
   /** whether friends can get in yet; only the static site has to ask */
@@ -159,6 +159,10 @@ export class UI {
     this.gridSize = r.gridSize;
     $('grid-size').textContent = String(Math.max(r.gridSize, r.joined));
     for (const id of ['grid-less', 'grid-more']) $<HTMLButtonElement>(id).disabled = me < 0 || me !== r.host || r.phase !== Phase.Lobby;
+    // Before anyone sits down there is no host yet, so the choice waits for them.
+    const mayset = me >= 0 && me === r.host && (r.phase === Phase.Lobby || r.phase === Phase.Results);
+    document.querySelectorAll<HTMLButtonElement>('[data-steer]').forEach((b) => { b.disabled = !mayset; b.setAttribute('aria-pressed', String((b.dataset.steer === 'auto') === r.autoSteer)); });
+    document.querySelectorAll('.steer-note').forEach((e) => { e.textContent = mayset ? 'For everyone in the room.' : 'The host chooses.'; });
     const humans = r.roster.filter((x) => !x.bot);
     $('room-line').textContent = `Room ${r.code}. ${humans.length === 0 ? 'Nobody on the grid yet.' : humans.length === 1 ? '1 driver on the grid.' : `${humans.length} drivers on the grid.`}`;
     const live = r.phase !== Phase.Lobby && r.phase !== Phase.Results;

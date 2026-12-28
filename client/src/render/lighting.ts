@@ -27,7 +27,7 @@ export const PALETTE = {
   signal: new THREE.Color(1.0, 0.06, 0.03),
 };
 
-/** Direction of the last light on the horizon, out over the harbour. */
+/** Where the city lights up the cloud, out over the harbour. */
 export const GLOW_DIR = new THREE.Vector3(0.86, 0.05, -0.5).normalize();
 
 export const shared = {
@@ -56,7 +56,7 @@ float tunnelAmt(float s) { return smoothstep(uTunnel.x - 5.0, uTunnel.x + 12.0, 
 
 vec3 stripColor(float s, float side) {
   float seg = mod(floor(s / 61.0) + (side > 0.0 ? 1.0 : 0.0), 5.0);
-  vec3 c = seg < 3.0 ? vec3(1.0, 0.36, 0.1) : (seg < 4.0 ? vec3(0.95, 0.97, 1.0) : vec3(1.0, 0.05, 0.03));
+  vec3 c = seg < 2.0 ? vec3(0.05, 0.72, 1.0) : (seg < 4.0 ? vec3(1.0, 0.07, 0.52) : vec3(1.0, 0.05, 0.03));
   return c * smoothstep(0.0, 4.0, 30.5 - abs(fract(s / 61.0) - 0.5) * 61.0);
 }
 
@@ -114,7 +114,7 @@ void trackLights(vec3 p, vec3 n, vec3 r, float hw, float rough, out vec3 diff, o
   float st = (sign(r.y) * hw - p.y) / (abs(r.y) > 0.01 ? r.y : 0.01);
   if (st > 0.0) {
     float e = (p.z + r.z * st - ${f(STRIP_H)}) / (0.05 + rough * st * 0.5);
-    spec += stripColor(p.x + r.x * st, sign(r.y)) * 3.2 * exp(-e * e) / (1.0 + rough * st * 4.5) * exp(-st * 0.02);
+    spec += stripColor(p.x + r.x * st, sign(r.y)) * 2.3 * exp(-e * e) / (1.0 + rough * st * 4.5) * exp(-st * 0.02);
   }
   for (int j = 0; j < 2; j++) {
     float side = j == 0 ? -1.0 : 1.0;
@@ -171,10 +171,10 @@ void carLights(vec3 P, vec3 N, vec3 R, float rough, out vec3 diff, out vec3 spec
 }
 `;
 
-export const FOG_BASE = new THREE.Color(0.150, 0.098, 0.150);
-const FOG_DENSITY = 0.0015;
+export const FOG_BASE = new THREE.Color(0.046, 0.042, 0.088);
+const FOG_DENSITY = 0.0021;
 
-/** Directional, height-weighted fog: warm toward the afterglow, denser at street level. */
+/** Directional, height-weighted fog: lit pink toward the city glow, denser at street level. */
 export const FOG_GLSL = /* glsl */ `
 vec4 fogAt(vec3 P) {
   vec3 v = P - cameraPosition;
@@ -184,12 +184,12 @@ vec4 fogAt(vec3 P) {
   float f = 1.0 - exp(-pow(d * ${f(FOG_DENSITY)} * layer, 1.3));
   float sun = pow(max(dot(normalize(dir.xz + 1e-4), normalize(vec2(${f(GLOW_DIR.x)}, ${f(GLOW_DIR.z)}))), 0.0), 3.0);
   vec3 c = vec3(${f(FOG_BASE.r)}, ${f(FOG_BASE.g)}, ${f(FOG_BASE.b)});
-  return vec4(c + vec3(0.82, 0.27, 0.085) * sun * exp(-max(dir.y, 0.0) * 5.0), f);
+  return vec4(c + vec3(0.115, 0.032, 0.080) * sun * exp(-max(dir.y, 0.0) * 5.0), f);
 }
 `;
 
 /** Final grade in display light: richer colour, a little more bite. Same on every tier. */
-export const GRADE_GLSL = (c: string) => `{ float lum0 = dot(${c}, vec3(0.2126, 0.7152, 0.0722)); ${c} = clamp(mix(vec3(lum0), ${c}, 1.24), 0.0, 1.0); ${c} = mix(${c}, ${c} * ${c} * (3.0 - 2.0 * ${c}), 0.22); }`;
+export const GRADE_GLSL = (c: string) => `{ float lum0 = dot(${c}, vec3(0.2126, 0.7152, 0.0722)); ${c} = clamp(mix(vec3(lum0), ${c}, 1.12), 0.0, 1.0); ${c} = mix(${c}, ${c} * ${c} * (3.0 - 2.0 * ${c}), 0.22); }`;
 
 /**
  * Swap Three's flat fog for the one above on every built-in material, and apply it in linear light

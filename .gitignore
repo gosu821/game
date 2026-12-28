@@ -4,3 +4,4 @@ dist-pages/
 release/
 .env
 *.log
+*.pid

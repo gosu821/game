@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { track } from '../../../shared/track.ts';
 import { CAR_LIGHT_GLSL, TRACK_LIGHT_GLSL, shared } from './lighting.ts';
+import { NEON_GLSL, neonTexture } from './neon.ts';
 import type { Textures } from './textures.ts';
 
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> };
@@ -20,7 +21,7 @@ const carsFor = (road?: boolean) => (road ? tier.roadCars : tier.otherCars);
  * Light a MeshStandard/Physical material with the analytic track lights.
  * Geometry must carry aT = (s, lateral, height above road, half width) and aTan = horizontal tangent.
  */
-export function trackLit(mat: THREE.MeshStandardMaterial, opts: { surface?: string; pars?: string; normal?: string; uniforms?: Record<string, THREE.IUniform>; road?: boolean; spec?: string; key: string }) {
+export function trackLit(mat: THREE.MeshStandardMaterial, opts: { surface?: string; pars?: string; normal?: string; uniforms?: Record<string, THREE.IUniform>; road?: boolean; spec?: string; lights?: string; key: string }) {
   mat.onBeforeCompile = (sh: Shader) => {
     Object.assign(sh.uniforms, lightUniforms(), opts.uniforms ?? {});
     sh.vertexShader = sh.vertexShader
@@ -54,6 +55,7 @@ export function trackLit(mat: THREE.MeshStandardMaterial, opts: { surface?: stri
           // broken concrete scatters far more than a wet road does
           float rL = mix(max(roughnessFactor, 0.55), roughnessFactor, smoothstep(0.3, 0.8, Nw.y));
           trackLights(p, vec3(dot(Nw, tT), dot(Nw, tR), Nw.y), vec3(dot(Rw, tT), dot(Rw, tR), Rw.y), vT.w, rL, d1, s1);
+          ${opts.lights ?? ''}
           carLights(vW, Nw, Rw, rL, d2, s2);
           float fr = 0.04 + mix(0.96, 0.07, smoothstep(0.34, 0.6, rL)) * pow(1.0 - clamp(dot(-Vw, Nw), 0.0, 1.0), 5.0);
           fr = mix(fr, 1.0, metalnessFactor * 0.6);
@@ -72,10 +74,11 @@ export function roadMaterial(tex: Textures) {
     key: 'road',
     road: true,
     uniforms: {
-      tAlb: { value: tex.asphalt.map }, tNrm: { value: tex.asphalt.normalMap }, tRgh: { value: tex.asphalt.roughnessMap }, tWat: { value: tex.waterNormal },
+      tAlb: { value: tex.asphalt.map }, tNrm: { value: tex.asphalt.normalMap }, tRgh: { value: tex.asphalt.roughnessMap }, tWat: { value: tex.waterNormal }, tNeon: neonTexture,
       uRain: shared.uRain,
     },
-    pars: /* glsl */ `
+    lights: 'neonSigns(p, vec3(dot(Nw, tT), dot(Nw, tR), Nw.y), vec3(dot(Rw, tT), dot(Rw, tR), Rw.y), vT.w, rL, d1, s1);',
+    pars: /* glsl */ `${NEON_GLSL}
       uniform sampler2D tAlb, tNrm, tRgh, tWat; uniform float uRain;
       float band(float x, float c, float w) { float a = fwidth(x) + 1e-4; return smoothstep(w + a, w - a, abs(x - c)); }
       float roadRough; vec3 roadN;
@@ -193,13 +196,13 @@ export function facadeMaterial(tex: Textures) {
     Object.assign(sh.uniforms, { tCon: { value: tex.concrete.map }, uTime: shared.uTime });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vB; varying vec3 vBn; varying vec4 vSeed; varying float vWy; attribute vec4 aSeed;`)
+        varying vec3 vB; varying vec3 vBn; varying vec4 vSeed; varying float vWy; varying float vCap; attribute vec4 aSeed;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vec3 scl = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-        vB = position * scl; vBn = normal; vSeed = aSeed; vWy = (instanceMatrix * vec4(position, 1.0)).y;`);
+        vB = position * scl; vBn = normal; vSeed = aSeed; vCap = (1.0 - position.y) * scl.y; vWy = (instanceMatrix * vec4(position, 1.0)).y;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vB; varying vec3 vBn; varying vec4 vSeed; varying float vWy; uniform sampler2D tCon; uniform float uTime;
+        varying vec3 vB; varying vec3 vBn; varying vec4 vSeed; varying float vWy; varying float vCap; uniform sampler2D tCon; uniform float uTime;
         float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         vec3 winE; float winR;`)
       .replace('#include <map_fragment>', /* glsl */ `
@@ -231,8 +234,10 @@ export function facadeMaterial(tex: Textures) {
             winE = tone * lit * win * blind * ceil_ * mix(0.12, 1.5, pow(h21(sid + 1.3), 2.0));
             wall = mix(wall, vec3(0.012, 0.015, 0.02), win);
             winR = mix(0.85, 0.12, win * (1.0 - lod * 0.6));
-            // street-level sodium wash and shopfronts
-            winE += vec3(1.0, 0.46, 0.15) * wall * 1.5 * exp(-max(vWy, 0.0) / 9.0);
+            // street light on the lower floors, some of it neon, and a lit crown on every third roof
+            vec3 neon = vSeed.x < 0.4 ? vec3(0.05, 0.7, 1.0) : vSeed.x < 0.8 ? vec3(1.0, 0.08, 0.5) : vec3(0.45, 0.15, 1.0);
+            winE += mix(vec3(1.0, 0.46, 0.15), neon, 0.65) * wall * 1.7 * exp(-max(vWy, 0.0) / 11.0);
+            winE += neon * step(vSeed.y, 0.34) * smoothstep(0.35, 0.5, vCap) * smoothstep(1.15, 0.95, vCap) * 2.6;
             winE *= 0.95;
           }
           diffuseColor.rgb = wall;

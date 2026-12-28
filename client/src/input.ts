@@ -11,8 +11,13 @@ import { track } from '../../shared/track.ts';
 export class Controls {
   readonly state: Input = { steer: 0, throttle: 0, brake: 0, nitro: false, drift: false };
   lookBack = false;
-  auto = (localStorage.getItem('apex.steer') ?? (matchMedia('(pointer: coarse)').matches ? 'auto' : 'manual')) === 'auto';
+  /** the room's rule, set by the host */
+  auto = false;
   private lane = 0;
+  /** letters a Vietnamese typing tool swallowed: code -> release timer */
+  private pulses = new Map<string, number>();
+  /** called when a typing tool is eating the driving keys */
+  onTypingTool: () => void = () => {};
   private course: Course = { steer: 0, slideSteer: 0, demand: 0, off: 0 };
   readonly touch = matchMedia('(pointer: coarse)').matches;
   onKey: (code: string) => void = () => {};
@@ -26,12 +31,37 @@ export class Controls {
       const el = e.target as HTMLElement;
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code) && !(el instanceof HTMLButtonElement && e.code !== 'ArrowUp' && e.code !== 'ArrowDown')) e.preventDefault();
+      const driving = document.body.dataset.screen === 'race' && !el.closest?.('dialog');
+      // A clicked button keeps the focus. While driving, Space must be nitro and not that button again.
+      if (driving && el instanceof HTMLButtonElement) el.blur();
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code) && (driving || !(el instanceof HTMLButtonElement))) e.preventDefault();
+      if (!e.code) { this.composed(e.key); return; }
       if (!e.repeat) this.onKey(e.code);
+      clearTimeout(this.pulses.get(e.code)); this.pulses.delete(e.code);
       this.keys.add(e.code);
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());
+  }
+
+  /** Telex turns a second A, S or D into an accented letter with no key code. Take it as a tap of that key. */
+  private composed(key: string) {
+    if (key.length !== 1) return;
+    const base = key.toLowerCase().normalize('NFD')[0].replace('đ', 'd'), code = { a: 'KeyA', s: 'KeyS', d: 'KeyD' }[base];
+    if (!code || base === key.toLowerCase()) return;
+    this.onTypingTool();
+    this.keys.add(code);
+    clearTimeout(this.pulses.get(code));
+    this.pulses.set(code, window.setTimeout(() => { this.keys.delete(code); this.pulses.delete(code); }, 160));
+  }
+
+  /** Hands off the wheel (chat or menu open): hold the lane and keep going. */
+  cruise(dt: number, car: Car): Input {
+    this.keys.clear(); this.steer = 0;
+    const s = this.state;
+    Object.assign(s, { steer: 0, throttle: 1, brake: cornerBrake(car, true), nitro: false, drift: false });
+    this.follow(dt, s, car);
+    return s;
   }
 
   bindTouch(root: HTMLElement) {
@@ -72,7 +102,7 @@ export class Controls {
       this.padPrev = pressed;
     }
 
-    if (car && this.auto) this.follow(dt, s, car);
+    if (car && this.auto) { if (!s.drift) s.brake = cornerBrake(car, true); this.follow(dt, s, car); }
     else if (car) s.steer = assistSteer(car, s.steer, want || (stick ? Math.sign(s.steer) : 0));
   }
 
@@ -84,6 +114,8 @@ export class Controls {
     // Aimed roughly at a ramp or a bottle: line up with it.
     for (const r of track.ramps) { const d = track.gap(c.s, r.s); if (d > -r.len && d < 60 && Math.abs(lat - r.lat) < r.w / 2 + 0.3) { lat = r.lat; precise = true; } }
     if (!precise) for (const b of track.bottles) { const d = track.gap(c.s, b.s); if (d > 3 && d < 60 && Math.abs(lat - b.lat) < 2.6) { lat = b.lat; precise = d < 35; break; } }
+    // In the air the wheel only drifts the car sideways: leave it alone unless the driver asks.
+    if (c.air > 0) return;
     const o = pursue(c, lat, this.course, precise);
     s.steer = c.drift !== 0 ? o.slideSteer : o.steer;
     // In a slide the driver still decides how tight.

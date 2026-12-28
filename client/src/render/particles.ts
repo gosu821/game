@@ -26,7 +26,8 @@ export class Particles {
     g.instanceCount = count;
     const spark = kind === 'spark';
     const mat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: spark ? THREE.AdditiveBlending : THREE.NormalBlending,
+      // the spark quad is laid along its velocity, which mirrors it: single-sided, every spark was culled
+      transparent: true, depthWrite: false, side: spark ? THREE.DoubleSide : THREE.FrontSide, blending: spark ? THREE.AdditiveBlending : THREE.NormalBlending,
       uniforms: { uTime: shared.uTime },
       defines: spark ? { SPARK: 1 } : {},
       vertexShader: /* glsl */ `
@@ -45,7 +46,7 @@ export class Particles {
           float sz = aM.x + aM.y * t;
           #ifdef SPARK
             vec3 vv = (viewMatrix * vec4(v, 0.0)).xyz;
-            vec2 dir = normalize(vv.xy + 1e-4); float len = sz + length(vv.xy) * 0.022;
+            vec2 dir = normalize(vv.xy + 1e-4); float len = sz + length(vv.xy) * 0.012;
             c.xy += dir * position.y * len + vec2(-dir.y, dir.x) * position.x * sz;
             vC = vec4(aC.rgb * (1.0 - k * k), aC.a);
           #else
@@ -105,6 +106,8 @@ export class Effects {
   readonly group = new THREE.Group();
   readonly rain: THREE.Mesh;
   readonly motes: THREE.Points;
+  /** rain mist hanging over the road, lit by the neon */
+  readonly mist: THREE.Mesh;
   /** particle budget multiplier per quality tier */
   density = 1;
   private uVel = { value: new THREE.Vector3() };
@@ -142,7 +145,7 @@ export class Effects {
           vA = uAmt * smoothstep(0.6, 3.0, d) * smoothstep(23.0, 9.0, d) * step(0.0, wp.y);
           gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
         }`,
-      fragmentShader: `varying float vA; varying float vY; void main() { gl_FragColor = vec4(vec3(0.55, 0.50, 0.58) * vA * 0.17 * vY, 1.0);
+      fragmentShader: `varying float vA; varying float vY; void main() { gl_FragColor = vec4(vec3(0.48, 0.56, 0.70) * vA * 0.19 * vY, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -150,7 +153,7 @@ export class Effects {
     this.rain.frustumCulled = false;
     this.rain.renderOrder = 11;
 
-    // Drifting ash and mist motes, lit warm.
+    // Fine drizzle hanging in the air.
     const M = 420;
     const mg = new THREE.BufferGeometry();
     mg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(M * 3).map(() => Math.random()), 3));
@@ -162,13 +165,38 @@ export class Effects {
         p = mod(p - cameraPosition, box) - box * 0.5; float d = length(p);
         vA = smoothstep(1.0, 4.0, d) * smoothstep(17.0, 8.0, d) * (0.35 + 0.65 * fract(position.x * 91.0));
         vec4 m = viewMatrix * vec4(p + cameraPosition, 1.0); gl_Position = projectionMatrix * m; gl_PointSize = clamp(26.0 / -m.z, 1.0, 7.0); }`,
-      fragmentShader: `varying float vA; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(1.0, 0.6, 0.3) * max(0.0, 1.0 - d) * vA * 0.35, 1.0);
+      fragmentShader: `varying float vA; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(0.55, 0.7, 1.0) * max(0.0, 1.0 - d) * vA * 0.35, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
     }));
     this.motes.frustumCulled = false;
-    this.group.add(this.rain, this.motes);
+    const K = 30, q = new THREE.InstancedBufferGeometry();
+    q.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); q.setIndex([0, 1, 2, 0, 2, 3]);
+    q.setAttribute('aS', new THREE.InstancedBufferAttribute(new Float32Array(K * 4).map(() => Math.random()), 4)); q.instanceCount = K;
+    this.mist = new THREE.Mesh(q, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, uniforms: { uTime: shared.uTime, uAmt: this.uAmt },
+      vertexShader: `attribute vec4 aS; uniform float uTime, uAmt; varying vec2 vU; varying float vA; varying vec3 vC; void main() {
+        vec3 box = vec3(150.0, 1.0, 150.0), p = aS.xyz * box + vec3(uTime * 1.3, 0.0, uTime * -0.8);
+        p.xz = mod(p.xz - cameraPosition.xz, box.xz) - box.xz * 0.5; float d = length(p.xz);
+        vec3 w = vec3(cameraPosition.x + p.x, cameraPosition.y + 0.2 + aS.y * 2.2, cameraPosition.z + p.z);
+        vec3 r = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]); float s = 9.0 + aS.w * 9.0;
+        w += r * position.x * s + vec3(0.0, position.y * s * 0.28, 0.0);
+        vU = position.xy; vC = mix(vec3(0.09, 0.20, 0.28), vec3(0.27, 0.09, 0.20), smoothstep(0.35, 0.65, aS.w));
+        vA = uAmt * smoothstep(10.0, 28.0, d) * smoothstep(75.0, 50.0, d) * 0.20; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
+      fragmentShader: `varying vec2 vU; varying float vA; varying vec3 vC; void main() { float a = max(1.0 - dot(vU, vU), 0.0); gl_FragColor = vec4(vC, a * a * vA);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    }));
+    this.mist.frustumCulled = false; this.mist.renderOrder = 7;
+    this.group.add(this.rain, this.motes, this.mist);
+  }
+
+  /** Floor pan on tarmac: a low sheet of sparks thrown back from under the car. */
+  floorSpark(x: number, y: number, z: number, vx: number, vz: number) {
+    const h = rnd(6, 16), k = rnd(0.45, 0.85);
+    this.sparks.emit({ x, y: y + 0.07, z, vx: vx * k + rnd(-2.5, 2.5), vy: rnd(0.4, 2.8), vz: vz * k + rnd(-2.5, 2.5), life: rnd(0.25, 0.7), size: rnd(0.012, 0.028), drag: 1, gravity: 10, r: h, g: h * 0.47, b: h * 0.13, a: 1 });
   }
 
   setRain(vel: THREE.Vector3, amount: number) {
@@ -191,7 +219,7 @@ export class Effects {
 
   tyreSmoke(x: number, y: number, z: number, vx: number, vz: number, k: number) {
     if (Math.random() > this.density) return;
-    this.smoke.emit({ x, y: y + 0.3, z, vx: vx * 0.15 + rnd(-0.8, 0.8), vy: rnd(0.4, 1.3), vz: vz * 0.15 + rnd(-0.8, 0.8), life: rnd(0.8, 1.7), size: rnd(0.3, 0.5), grow: rnd(1.8, 3.2), drag: 1.5, gravity: -0.3, r: 0.5, g: 0.44, b: 0.47, a: 0.42 * k });
+    this.smoke.emit({ x, y: y + 0.3, z, vx: vx * 0.15 + rnd(-0.8, 0.8), vy: rnd(0.4, 1.3), vz: vz * 0.15 + rnd(-0.8, 0.8), life: rnd(0.8, 1.7), size: rnd(0.3, 0.5), grow: rnd(1.8, 3.2), drag: 1.5, gravity: -0.3, r: 0.27, g: 0.25, b: 0.32, a: 0.36 * k });
   }
 
   /** Hot rubber and road grit off a sliding wheel. */
@@ -214,7 +242,7 @@ export class Effects {
       this.sparks.emit({ x, y: y + 0.6, z, vx: vx * 0.6 + Math.cos(a) * s, vy: rnd(2, 17), vz: vz * 0.6 + Math.sin(a) * s, life: rnd(0.4, 1.7), size: rnd(0.015, 0.05), drag: 0.9, gravity: 12, r: h, g: h * 0.42, b: h * 0.1, a: 1 });
     }
     for (let i = 0; i < 26 * this.density; i++) {
-      const a = Math.random() * 6.283, s = rnd(0, 6), h = rnd(2.5, 7);
+      const a = Math.random() * 6.283, s = rnd(0, 6), h = rnd(0.7, 1.9);
       this.sparks.emit({ x: x + rnd(-1, 1), y: y + rnd(0.2, 1.4), z: z + rnd(-1, 1), vx: vx * 0.7 + Math.cos(a) * s, vy: rnd(1, 7), vz: vz * 0.7 + Math.sin(a) * s, life: rnd(0.18, 0.5), size: rnd(0.6, 1.5), grow: 3, drag: 2.5, r: h, g: h * 0.4, b: h * 0.09, a: 0.8 });
     }
     for (let i = 0; i < 34 * this.density; i++) {

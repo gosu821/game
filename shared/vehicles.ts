@@ -35,4 +35,6 @@ export const PAINTS: { id: string; name: string; hex: number }[] = [
   { id: 'glacier', name: 'Glacier', hex: 0x58b4c9 },
   { id: 'graphite', name: 'Graphite', hex: 0x30343a },
   { id: 'rose', name: 'Rose', hex: 0xd96a86 },
+  { id: 'matte', name: 'Matte black', hex: 0x0d0e11 },
+  { id: 'carbon', name: 'Bare carbon', hex: 0x24272c },
 ];
